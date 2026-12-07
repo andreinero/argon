@@ -1,0 +1,29 @@
+<!doctype html>
+<html style="visibility:hidden">
+<head>
+  <meta charset="utf-8">
+  <title>Can't open page</title>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'">
+  <link rel="stylesheet" href="pages.css">
+  <link rel="stylesheet" id="theme" href="/themes/brutal.css">
+  <style>
+    body { min-height: 100vh; display: grid; place-items: center; padding: 24px; }
+    main { max-width: 620px; }
+    .code { font: 800 clamp(60px, 14vw, 120px)/.85 var(--font-mono); letter-spacing: -.05em; color: var(--accent); }
+    h1 { font: 800 30px/1.05 var(--font); margin: 18px 0 10px; letter-spacing: -.02em; }
+    .code { animation: rise 420ms var(--ease-spring) both; }
+    .url { font: 13px var(--font-mono); word-break: break-all; padding: 10px 12px; border: var(--border) solid var(--line); margin: 16px 0 22px; }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="code" id="code"></div>
+    <h1 id="title"></h1>
+    <p class="muted" id="desc"></p>
+    <div class="url" id="url"></div>
+    <div class="row"><button class="primary" id="retry">Try again</button><button id="back">Go back</button></div>
+  </main>
+  <script src="common.js"></script>
+  <script src="error.js"></script>
+</body>
+</html>

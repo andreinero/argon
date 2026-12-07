@@ -1,0 +1,62 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src * data: blob: crx:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <link rel="stylesheet" href="ui.css">
+  <link rel="stylesheet" id="theme" href="../themes/brutal.css">
+  <script src="icons.js"></script>
+</head>
+<body>
+  <div id="chrome">
+    <div id="tabstrip">
+      <div class="lights"></div>
+      <div id="tabs" role="tablist"></div>
+      <button id="newtab" class="icon-btn" title="New tab (⌘T)"></button>
+      <div class="vtab-foot"><button id="vcollapse" class="icon-btn small" title="Collapse sidebar"></button></div>
+      <div class="vtab-resize" title="Drag to resize"></div>
+      <div class="drag-fill"></div>
+      <div id="private-badge">Private</div>
+      <div class="winctl-space"></div>
+    </div>
+
+    <div id="toolbar">
+      <button id="back" class="icon-btn" title="Back"></button>
+      <button id="forward" class="icon-btn" title="Forward"></button>
+      <button id="reload" class="icon-btn" title="Reload"></button>
+
+      <div id="omnibox">
+        <span id="secure" class="omni-tag"></span>
+        <input id="url" spellcheck="false" autocomplete="off" placeholder="Search or enter address">
+        <span id="zoom" class="omni-tag"></span>
+        <button id="boost" class="icon-btn small" title="Boost: restyle this site"></button>
+        <button id="star" class="icon-btn small" title="Bookmark this page (⌘D)"></button>
+      </div>
+
+      <button id="split" class="icon-btn" title="Split view (⌘⌥S)"></button>
+      <button id="pip" class="icon-btn" title="Picture in picture (⌘⌥P)" hidden></button>
+      <button id="shield" class="chip" title="Shield: ads & trackers blocked on this page — click for options"></button>
+      <browser-action-list id="actions" alignment="bottom left"></browser-action-list>
+      <button id="extensions" class="icon-btn" title="Extensions" hidden></button>
+      <button id="downloads" class="icon-btn" title="Downloads" hidden></button>
+      <button id="update-chip" class="chip" hidden></button>
+      <button id="menu" class="icon-btn" title="Menu"></button>
+    </div>
+
+    <div id="findbar" hidden>
+      <span class="label">Find</span>
+      <input id="find" spellcheck="false">
+      <span id="find-count"></span>
+      <button id="find-prev" class="icon-btn small" title="Previous (⇧⏎)"></button>
+      <button id="find-next" class="icon-btn small" title="Next (⏎)"></button>
+      <button id="find-close" class="icon-btn small" title="Close (Esc)"></button>
+    </div>
+
+    <div id="bookmarks"></div>
+    <div id="progress"></div>
+  </div>
+  <div id="split-focus" hidden></div>
+  <div id="split-divider" hidden><i></i></div>
+  <script src="ui.js"></script>
+</body>
+</html>

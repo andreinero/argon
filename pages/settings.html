@@ -1,0 +1,167 @@
+<!doctype html>
+<html style="visibility:hidden">
+<head>
+  <meta charset="utf-8">
+  <title>Settings</title>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' crx: data:; style-src 'self' 'unsafe-inline'">
+  <link rel="stylesheet" href="pages.css">
+  <link rel="stylesheet" id="theme" href="/themes/brutal.css">
+  <style>
+    body { display: grid; grid-template-columns: 220px 1fr; min-height: 100vh; }
+    nav { position: sticky; top: 0; height: 100vh; border-right: var(--border) solid var(--line); padding: 28px 0; display: flex; flex-direction: column; }
+    nav .brand { padding: 0 22px 24px; display: flex; gap: 10px; align-items: center; }
+    nav .brand b { font: 800 18px/1 var(--font-mono); border: var(--border) solid var(--line); padding: 6px 6px 5px; }
+    nav a { display: block; padding: 9px 22px; text-decoration: none; font: var(--label-font); text-transform: uppercase; letter-spacing: .07em; }
+    nav a:hover { background: var(--hover); }
+    nav a.on { background: var(--fg); color: var(--bg); }
+    main { padding: 40px 48px 120px; max-width: 860px; }
+    section { margin-bottom: 64px; scroll-margin-top: 30px; }
+    section > h2 { font: 800 30px/1 var(--font); letter-spacing: -.02em; margin-bottom: 6px; }
+    section > p.lead { color: var(--muted); margin: 0 0 20px; }
+    .opt { display: flex; align-items: center; gap: 16px; padding: 14px 0; border-top: 1px solid var(--line-soft); }
+    .opt:last-child { border-bottom: 1px solid var(--line-soft); }
+    .opt .txt { flex: 1; }
+    .opt .txt b { display: block; font-weight: 600; }
+    .opt .txt span { color: var(--muted); font-size: 13px; }
+    .themes { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 14px; margin-bottom: 16px; }
+    .theme-card { text-align: left; padding: 14px; text-transform: none; letter-spacing: 0; font: 14px var(--font); }
+    .theme-card b { display: block; margin-bottom: 4px; }
+    .theme-card span { color: var(--muted); font-size: 12.5px; }
+    .theme-card.on { box-shadow: var(--focus-shadow); border-color: var(--accent); }
+    .theme-card:hover:not(.on) { transform: translate(-2px, -2px); box-shadow: var(--hover-shadow); }
+    .source { margin-bottom: 14px; }
+    .source h3 { font: 700 17px/1.2 var(--font); }
+    .ext-list { margin-top: 12px; }
+    .ext { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; border-top: 1px solid var(--line-soft); }
+    .ext input { margin-top: 3px; }
+    .ext .d { font-size: 12.5px; color: var(--muted); }
+    .pill { font: var(--label-font); text-transform: uppercase; padding: 3px 6px; border: 1px solid var(--line); margin-left: 6px; white-space: nowrap; }
+    .pill.warn { border-color: var(--warn); color: var(--warn); }
+    .report { margin-top: 12px; padding: 12px; border: var(--border) solid var(--accent); font-size: 13px; }
+    .report li { margin: 2px 0; }
+    .tree { border: var(--border) solid var(--line); padding: 6px 0; max-height: 560px; overflow: auto; }
+    .node { display: flex; align-items: center; gap: 8px; padding: 4px 10px; min-height: 30px; }
+    .node:hover { background: var(--hover); }
+    .node .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .node .u { color: var(--muted); font-size: 12px; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .node .acts { display: none; gap: 4px; }
+    .node .ico { width: 16px; height: 16px; flex: none; }
+    .node:hover .acts { display: flex; }
+    .node .acts button { padding: 3px 7px; }
+    .node input { flex: 1; padding: 4px 6px; font-size: 13px; }
+    .node.folder > .t { font-weight: 600; cursor: pointer; }
+    .node.drop { box-shadow: inset 0 0 0 2px var(--accent); }
+    .installed { display: flex; gap: 12px; align-items: center; padding: 12px 0; border-top: 1px solid var(--line-soft); }
+    .installed img { width: 28px; height: 28px; }
+    .kv { display: grid; grid-template-columns: 160px 1fr; gap: 6px 16px; font-size: 13px; }
+    .kv dt { color: var(--muted); }
+    .kv dd { margin: 0; font-family: var(--font-mono); word-break: break-all; }
+    .policy li { margin: 6px 0; }
+    .toast { position: fixed; bottom: 20px; right: 20px; background: var(--fg); color: var(--bg); padding: 12px 16px; font: var(--label-font); text-transform: uppercase; letter-spacing: .05em; z-index: 9; }
+    @media (max-width: 760px) { body { grid-template-columns: 1fr; } nav { display: none; } main { padding: 24px 18px; } }
+  </style>
+</head>
+<body>
+  <nav>
+    <div class="brand"><b id="sym"></b><span class="label">Settings</span></div>
+    <a href="#appearance">Appearance</a>
+    <a href="#search">Search</a>
+    <a href="#shield">Shield &amp; privacy</a>
+    <a href="#import">Import</a>
+    <a href="#bookmarks">Bookmarks</a>
+    <a href="#extensions">Extensions</a>
+    <a href="#data">History &amp; data</a>
+    <a href="#updates">Security updates</a>
+    <a href="#about">About</a>
+  </nav>
+  <main>
+    <section id="appearance">
+      <h2>Appearance</h2>
+      <p class="lead">Designs are plain CSS files in the <code>themes</code> folder. Drop a new one in and it shows up here.</p>
+      <div class="themes" id="themes"></div>
+      <div id="opt-appearance"></div>
+    </section>
+
+    <section id="search">
+      <h2>Search</h2>
+      <p class="lead">Used by the address bar. Nothing is sent while you type — suggestions come only from your own bookmarks and history.</p>
+      <div class="opt"><div class="txt"><b>Search engine</b><span>Google is the default. Startpage shows Google results without tracking you; DuckDuckGo and Brave are other private options.</span></div><select id="engine"></select></div>
+      <div class="opt"><div class="txt"><b>Home page</b><span>Leave empty for the built-in new-tab page.</span></div><input type="url" id="home" placeholder="https://…" style="width:280px"></div>
+    </section>
+
+    <section id="shield">
+      <h2>Shield &amp; privacy</h2>
+      <p class="lead">Built-in blocker using the uBlock Origin, EasyList and EasyPrivacy filter lists. <span id="rules"></span></p>
+      <div id="opt-shield"></div>
+      <div class="opt"><div class="txt"><b>Filter lists</b><span>Refreshed weekly as a plain download — no information about you is sent.</span></div><button id="refresh">Update now</button></div>
+      <div class="opt"><div class="txt"><b>Sites where the shield is paused</b><span id="allow-empty">None. Pause it from the shield button in the toolbar.</span><div id="allowlist" class="row" style="flex-wrap:wrap;margin-top:6px"></div></div></div>
+      <div class="opt"><div class="txt"><b>Sites without fingerprint protection</b><span id="fp-empty">None. If a site misbehaves (logins, image editors, games), turn it off there from the shield button.</span><div id="fplist" class="row" style="flex-wrap:wrap;margin-top:6px"></div></div></div>
+      <div class="opt"><div class="txt"><b>Site permissions</b><span>Camera, microphone, location and notification decisions you saved.</span></div><button id="perms">Reset all</button></div>
+    </section>
+
+    <section id="import">
+      <h2>Import</h2>
+      <p class="lead">Bring bookmarks and extensions from browsers on this computer. Chrome Web Store extensions are re-installed fresh; others are copied from your profile.</p>
+      <div class="row" style="margin-bottom:18px"><button class="primary" id="scan">Scan this computer</button><button id="html">Import bookmarks file (.html)</button></div>
+      <div id="sources"></div>
+    </section>
+
+    <section id="bookmarks">
+      <h2>Bookmarks</h2>
+      <p class="lead">Drag to reorder or move into folders. Double-click a name to rename it.</p>
+      <div class="row" style="margin-bottom:14px"><button id="newfolder">New folder</button><button id="export">Export (.html)</button></div>
+      <div class="tree" id="tree"></div>
+    </section>
+
+    <section id="extensions">
+      <h2>Extensions</h2>
+      <p class="lead">Install from the Chrome Web Store — open it and press “Add to Chrome”, or paste a store link below.</p>
+      <div class="row" style="margin-bottom:14px">
+        <input type="text" id="cws" class="grow" placeholder="https://chromewebstore.google.com/detail/…  or extension ID">
+        <button class="primary" id="install">Install</button>
+      </div>
+      <div class="row" style="margin-bottom:18px"><button id="store">Open Chrome Web Store</button><button id="update">Check for updates</button></div>
+      <div id="installed"></div>
+      <div id="opt-ext" style="margin-top:20px"></div>
+    </section>
+
+    <section id="data">
+      <h2>History &amp; data</h2>
+      <p class="lead">Everything below lives only on this computer.</p>
+      <div id="opt-data"></div>
+      <div class="row" style="margin-top:18px;flex-wrap:wrap">
+        <button class="danger" data-clear="history">Clear history</button>
+        <button class="danger" data-clear="cookies">Clear cookies &amp; site data</button>
+        <button class="danger" data-clear="cache">Clear cache</button>
+        <a class="btn" href="/history" id="histlink">Open history</a>
+      </div>
+    </section>
+
+    <section id="updates">
+      <h2>Security updates</h2>
+      <p class="lead">Argon’s web engine is Chromium, which gets security fixes every week or two. Argon checks for a newer engine once a week (a single request to the npm registry – nothing about you is sent) and shows an <b>Update</b> button in the toolbar when there is one. Updating rebuilds Argon on this Mac, tests the new version, and only then swaps it in – the previous version is kept in <code>~/Argon/backups</code>.</p>
+      <div class="card stack" id="upd"></div>
+      <div id="opt-upd" style="margin-top:14px"></div>
+    </section>
+
+    <section id="about">
+      <h2 id="about-title"></h2>
+      <p class="lead" id="about-tag"></p>
+      <div class="card stack">
+        <div class="label">Zero data collection</div>
+        <ul class="policy">
+          <li>No analytics, telemetry, crash reports, usage pings, or accounts. The browser has no server to send data to.</li>
+          <li>History, bookmarks, cookies and settings stay on this computer, in the folder below.</li>
+          <li>The only automatic downloads are static lists: ad-block filters (from GitHub, weekly) and phishing &amp; malware lists (from malware-filter, daily). Nothing about you is sent, and the sites you visit are checked on this computer.</li>
+          <li>Once a week Argon asks the npm registry which engine version is newest (switch this off under Security updates).</li>
+          <li>Address-bar suggestions are local. Websites see a plain Chrome user agent and a Global Privacy Control signal.</li>
+          <li>Extensions you install are third-party code. Their own policies apply.</li>
+        </ul>
+      </div>
+      <dl class="kv" style="margin-top:20px" id="kv"></dl>
+    </section>
+  </main>
+  <script src="common.js"></script>
+  <script src="settings.js"></script>
+</body>
+</html>

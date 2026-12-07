@@ -1,0 +1,69 @@
+{
+  "name": "argon",
+  "version": "0.1.0",
+  "description": "Argon — a private, minimal Chromium browser with a built-in ad blocker. Zero data collection.",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --mac --dir",
+    "dist:dmg": "electron-builder --mac dmg"
+  },
+  "author": "The Argon authors",
+  "license": "MIT",
+  "dependencies": {
+    "@ghostery/adblocker-electron": "^2.20.3",
+    "electron-chrome-extensions": "^4.10.0",
+    "electron-chrome-web-store": "^0.13.0",
+    "tldts-experimental": "^7.6.6"
+  },
+  "devDependencies": {
+    "electron": "^45.6.1",
+    "electron-builder": "^26.18.0"
+  },
+  "productName": "Argon",
+  "build": {
+    "appId": "io.argon.browser",
+    "productName": "Argon",
+    "files": [
+      "src/**",
+      "ui/**",
+      "pages/**",
+      "themes/**",
+      "assets/**",
+      "package.json"
+    ],
+    "mac": {
+      "category": "public.app-category.productivity",
+      "icon": "assets/icon.png",
+      "target": [
+        "dir"
+      ],
+      "identity": null,
+      "extendInfo": {
+        "NSCameraUsageDescription": "Websites you allow can use your camera.",
+        "NSMicrophoneUsageDescription": "Websites you allow can use your microphone.",
+        "NSLocationUsageDescription": "Websites you allow can see your location."
+      }
+    },
+    "protocols": [
+      {
+        "name": "Web",
+        "schemes": [
+          "http",
+          "https"
+        ],
+        "role": "Viewer"
+      }
+    ],
+    "fileAssociations": [
+      {
+        "ext": [
+          "html",
+          "htm"
+        ],
+        "name": "HTML document",
+        "role": "Viewer"
+      }
+    ]
+  }
+}

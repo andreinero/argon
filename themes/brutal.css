@@ -1,0 +1,88 @@
+/*
+  @name Brutal
+  @description Default. Minimal concrete-white, hard 2px lines, mono labels, one loud argon-violet accent.
+
+  A theme is just a CSS file in /themes. It defines the variables below and
+  can override any rule in ui/ui.css or pages/pages.css. Copy this file to
+  start a new design – it appears in Settings → Appearance automatically.
+*/
+:root {
+  /* palette */
+  --bg: #f2f1ec;            /* page / active tab */
+  --fg: #0a0a0a;
+  --muted: #6b6b66;
+  --line: #0a0a0a;          /* hard structural lines */
+  --line-soft: #c9c8c0;
+  --surface: #e4e3dc;       /* tab strip */
+  --toolbar-bg: #f2f1ec;
+  --omni-bg: #ffffff;
+  --hover: rgba(10, 10, 10, .07);
+  --accent: #6b2bff;        /* argon discharge violet */
+  --accent-fg: #ffffff;
+  --warn: #ff3b00;
+  --tab-active-bg: var(--toolbar-bg);
+  --tab-active-fg: var(--fg);
+
+  /* geometry */
+  --border: 2px;
+  --radius: 0;
+  --tabstrip-h: 38px;
+  --toolbar-h: 46px;
+  --bookmarks-h: 30px;
+
+  /* type */
+  --font: -apple-system, BlinkMacSystemFont, "Helvetica Neue", "Segoe UI", Inter, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  --ui-size: 12px;
+  --omni-font: 500 13.5px/1 var(--font-mono);
+  --label-font: 600 10.5px/1 var(--font-mono);
+
+  /* effects – brutalism = hard offset shadows, never blur */
+  --focus-shadow: 4px 4px 0 var(--accent);
+  --hover-shadow: 3px 3px 0 var(--line);
+  --drop-shadow: 6px 6px 0 var(--line);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0c0c0c;
+    --fg: #ecebe6;
+    --muted: #8a8984;
+    --line: #ecebe6;
+    --line-soft: #3a3a38;
+    --surface: #000000;
+    --toolbar-bg: #0c0c0c;
+    --omni-bg: #151515;
+    --hover: rgba(236, 235, 230, .09);
+    --accent: #8f5cff;
+    --accent-fg: #000000;
+  }
+}
+
+/* active tab: accent bar on top – the "pinch" */
+.tab.active::after {
+  content: ''; position: absolute; left: calc(-1 * var(--border)); right: calc(-1 * var(--border)); top: calc(-1 * var(--border));
+  height: 4px; background: var(--accent);
+}
+.tab .title { font-weight: 500; }
+.mini-sym { font: 800 10px/1 var(--font-mono); border: 1.5px solid currentColor; padding: 2px 2px 1px; letter-spacing: -.02em; }
+#secure { font-weight: 800; }
+#secure.warn { color: var(--warn); }
+#star.on { color: var(--accent); }
+#private-badge {
+  font: var(--label-font); text-transform: uppercase; letter-spacing: .08em;
+  padding: 5px 8px; margin: 0 10px 7px 0; align-self: flex-end;
+  background: var(--fg); color: var(--bg);
+}
+#downloads.busy::after { content: attr(data-pct); font: var(--label-font); position: absolute; margin: 24px 0 0 22px; }
+
+/* private window: always dark, striped strip */
+body.private {
+  --bg: #111; --fg: #f0f0f0; --muted: #888; --line: #f0f0f0; --line-soft: #333;
+  --surface: #000; --toolbar-bg: #111; --omni-bg: #1a1a1a; --hover: rgba(255,255,255,.08);
+  --accent: #f0f0f0; --accent-fg: #000;
+  --tab-active-bg: #111; --tab-active-fg: #f0f0f0;
+}
+body.private #tabstrip {
+  background: repeating-linear-gradient(-45deg, #000 0 10px, #161616 10px 20px);
+}

@@ -1,0 +1,92 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src data:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <link rel="stylesheet" href="ui.css">
+  <link rel="stylesheet" id="theme" href="../themes/brutal.css">
+  <style>
+    html, body { background: transparent !important; animation: none; overflow: hidden; }
+    body { padding: 0 10px 10px 0; user-select: none; }
+    #box {
+      background: var(--toolbar-bg); color: var(--fg);
+      border: var(--border) solid var(--line); border-radius: var(--radius);
+      box-shadow: var(--drop-shadow);
+      max-height: 560px; display: flex; flex-direction: column;
+    }
+    #box.in { animation: drop 200ms var(--ease) both; transform-origin: top right; }
+    @keyframes drop { from { opacity: 0; transform: translateY(-6px) scale(.98); } }
+    header { display: flex; align-items: baseline; justify-content: space-between; padding: 12px 14px 10px; border-bottom: var(--border) solid var(--line); }
+    header h1 { margin: 0; font: var(--label-font); text-transform: uppercase; letter-spacing: .1em; }
+    header .count { font: var(--label-font); color: var(--muted); }
+    #list { overflow-y: auto; padding: 4px 0; }
+    .row { display: flex; align-items: center; gap: 10px; padding: 7px 8px 7px 14px; transition: background-color var(--dur) var(--ease); }
+    .row:hover, .row.focus { background: var(--hover); }
+    .row.focus { box-shadow: inset 4px 0 0 var(--accent); }
+    .ico { width: 22px; height: 22px; flex: none; display: grid; place-items: center; }
+    .ico img { width: 22px; height: 22px; }
+    .ico b { width: 22px; height: 22px; display: grid; place-items: center; background: var(--fg); color: var(--bg); font: 800 11px/1 var(--font-mono); border-radius: calc(var(--radius) / 2); }
+    .name { flex: 1; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: default; }
+    .name small { display: block; font: var(--label-font); color: var(--muted); text-transform: uppercase; letter-spacing: .05em; margin-top: 2px; }
+    .row.dim .ico, .row.dim .name > span { opacity: .45; }
+    .btn { width: 28px; height: 28px; display: grid; place-items: center; flex: none; border: var(--border) solid transparent; border-radius: var(--radius); transition: background-color var(--dur) var(--ease), color var(--dur) var(--ease), transform 90ms var(--ease); }
+    .btn:hover { border-color: var(--line); background: var(--toolbar-bg); }
+    .btn:active { transform: scale(.9); }
+    .btn.on { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+    .btn svg { width: 14px; height: 14px; }
+    .more { display: none; gap: 6px; padding: 2px 14px 10px 46px; }
+    .more.open { display: flex; animation: rise 160ms var(--ease) both; }
+    .chipbtn { font: var(--label-font); text-transform: uppercase; letter-spacing: .05em; padding: 7px 10px; border: var(--border) solid var(--line); border-radius: var(--radius); background: var(--toolbar-bg); }
+    .chipbtn:hover { box-shadow: var(--hover-shadow); }
+    .chipbtn.danger:hover { background: var(--warn); color: #fff; border-color: var(--warn); box-shadow: none; }
+    .empty { padding: 18px 14px; color: var(--muted); }
+    footer { display: grid; grid-template-columns: 1fr 1fr; border-top: var(--border) solid var(--line); }
+    footer button { padding: 11px 10px; font: var(--label-font); text-transform: uppercase; letter-spacing: .06em; transition: background-color var(--dur) var(--ease); }
+    footer button + button { border-left: var(--border) solid var(--line); }
+    footer button:hover { background: var(--fg); color: var(--bg); }
+    @media (prefers-reduced-motion: reduce) { #box.in, .more.open { animation: none; } }
+    /* ── boost panel ── */
+    .bsec { padding: 12px 14px; border-bottom: 1px solid var(--line-soft); }
+    .bsec h2 { margin: 0 0 10px; font: var(--label-font); text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+    .brow { display: flex; align-items: center; gap: 10px; min-height: 32px; }
+    .brow > label { flex: 1; font-weight: 600; font-size: 12.5px; }
+    .brow .val { font: var(--label-font); color: var(--muted); width: 38px; text-align: right; }
+    .brow input[type=range] { width: 150px; accent-color: var(--accent); }
+    #hue { -webkit-appearance: none; height: 10px; border: var(--border) solid var(--line); border-radius: var(--radius);
+      background: linear-gradient(90deg, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00); }
+    #hue::-webkit-slider-thumb { -webkit-appearance: none; width: 12px; height: 18px; background: var(--fg); border: 2px solid var(--toolbar-bg); }
+    .sw { position: relative; width: 40px; height: 22px; flex: none; }
+    .sw input { position: absolute; inset: 0; opacity: 0; margin: 0; z-index: 1; }
+    .sw span { position: absolute; inset: 0; border: var(--border) solid var(--line); border-radius: var(--radius); background: var(--toolbar-bg); transition: background-color 200ms var(--ease); }
+    .sw span::after { content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; background: var(--fg); transition: transform 220ms var(--ease-spring); }
+    .sw input:checked + span { background: var(--accent); border-color: var(--accent); }
+    .sw input:checked + span::after { transform: translateX(18px); background: var(--accent-fg); }
+    .bmaster { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-bottom: var(--border) solid var(--line); }
+    .bmaster b { flex: 1; }
+    .fonts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
+    .fonts button { padding: 6px 4px; border: var(--border) solid var(--line-soft); border-radius: var(--radius); font-size: 15px; line-height: 1; text-align: center; transition: background-color var(--dur) var(--ease); }
+    .fonts button small { display: block; font: 9.5px/1.2 var(--font); margin-top: 3px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .fonts button.on { background: var(--fg); color: var(--bg); border-color: var(--fg); }
+    .fonts button.on small { color: var(--bg); opacity: .8; }
+    .fonts button:hover:not(.on) { border-color: var(--line); }
+    .zaps { margin-top: 8px; display: flex; flex-direction: column; gap: 4px; }
+    .zap { display: flex; align-items: center; gap: 6px; font: 11px/1.3 var(--font-mono); padding: 5px 6px 5px 8px; border: 1px solid var(--line-soft); }
+    .zap span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .zap button { width: 20px; height: 20px; }
+    .zap button:hover { background: var(--warn); color: #fff; }
+    textarea { width: 100%; min-height: 70px; resize: vertical; font: 11.5px/1.4 var(--font-mono); padding: 8px; color: var(--fg);
+      background: var(--omni-bg); border: var(--border) solid var(--line); border-radius: var(--radius); outline: 0; box-sizing: border-box; }
+    textarea:focus { box-shadow: var(--focus-shadow); }
+    #list.boost { padding: 0; max-height: 520px; }
+    .muted { color: var(--muted); }
+  </style>
+</head>
+<body>
+  <div id="box">
+    <header><h1 id="title">Extensions</h1><span class="count" id="count"></span></header>
+    <div id="list"></div>
+    <footer id="foot"><button id="manage">Manage</button><button id="store">Get more</button></footer>
+  </div>
+  <script src="popover.js"></script>
+</body>
+</html>
