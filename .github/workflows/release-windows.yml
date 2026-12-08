@@ -1,0 +1,87 @@
+# Builds the Windows installer on GitHub's own machines and has it signed by SignPath.
+#
+# Runs when a version tag is pushed (e.g. v0.1.0), or by hand from the Actions tab.
+# Signing only happens once the SignPath repository variables below are set; until
+# then the release gets the unsigned installer.
+#
+#   Repository variables (Settings → Secrets and variables → Actions → Variables):
+#     SIGNPATH_ORGANIZATION_ID      your SignPath organization id
+#     SIGNPATH_PROJECT_SLUG         e.g. argon
+#     SIGNPATH_SIGNING_POLICY_SLUG  e.g. release-signing
+#   Repository secret:
+#     SIGNPATH_API_TOKEN            API token of a SignPath user allowed to submit signing requests
+#
+# Every signing request has to be approved by hand in SignPath before the job continues.
+
+name: Windows release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write   # to attach the installer to the GitHub release
+  actions: read     # SignPath reads the uploaded build artifact
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 300
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Build the installer
+        run: npx electron-builder --win nsis --x64 --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+      - name: Give it a fixed name for signing
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force unsigned | Out-Null
+          Copy-Item (Get-ChildItem dist/Argon-Setup-*.exe | Select-Object -First 1).FullName unsigned/Argon-Setup.exe
+
+      - name: Upload the unsigned installer
+        id: unsigned
+        uses: actions/upload-artifact@v4
+        with:
+          name: argon-setup-unsigned
+          path: unsigned/Argon-Setup.exe
+          if-no-files-found: error
+
+      - name: Sign with SignPath
+        if: vars.SIGNPATH_ORGANIZATION_ID != ''
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 14400   # up to 4 hours to approve it in SignPath
+          output-artifact-directory: signed
+
+      - name: Pick the installer to publish
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force release | Out-Null
+          $v = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          $src = if (Test-Path signed/Argon-Setup.exe) { 'signed/Argon-Setup.exe' } else { 'unsigned/Argon-Setup.exe' }
+          Copy-Item $src "release/Argon-Setup-$v.exe"
+          Write-Host "Publishing $src"
+
+      - name: Attach to the GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release/*.exe
