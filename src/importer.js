@@ -60,7 +60,7 @@ function chromiumProfiles(browser, root) {
   if (!dirs.length && exists(path.join(root, 'Bookmarks'))) dirs.push(root)
   for (const dir of dirs) {
     const base = path.basename(dir)
-    const hasData = exists(path.join(dir, 'Bookmarks')) || exists(path.join(dir, 'Extensions'))
+    const hasData = exists(path.join(dir, 'Bookmarks')) || exists(path.join(dir, 'AccountBookmarks')) || exists(path.join(dir, 'Extensions'))
     if (!hasData) continue
     out.push({
       kind: 'chromium', browser, dir,
@@ -76,20 +76,35 @@ function convChromium(n) {
 }
 
 function chromiumBookmarks(dir) {
-  let b
-  try { b = readJson(path.join(dir, 'Bookmarks')) } catch { return { bar: [], other: [] } }
-  const r = b.roots || {}
-  const bar = (r.bookmark_bar?.children || []).map(convChromium)
-  const other = (r.other?.children || []).map(convChromium)
-  if (r.synced?.children?.length) other.push({ type: 'folder', title: 'Mobile bookmarks', children: r.synced.children.map(convChromium) })
-  // Opera's extra roots
-  const cr = r.custom_root
-  if (cr && typeof cr === 'object') {
-    if (cr.userRoot?.children?.length) other.push(...cr.userRoot.children.map(convChromium))
-    if (cr.speedDial?.children?.length) other.push({ type: 'folder', title: 'Speed Dial', children: cr.speedDial.children.map(convChromium) })
-    if (cr.unsorted?.children?.length) other.push({ type: 'folder', title: 'Unsorted', children: cr.unsorted.children.map(convChromium) })
+  // Chrome keeps two files: "Bookmarks" (on this computer) and, since 2024, "AccountBookmarks"
+  // (the bookmarks of the Google account you're signed into). Read both and merge them.
+  const files = ['AccountBookmarks', 'Bookmarks'].map((f) => { try { return readJson(path.join(dir, f)) } catch { return null } }).filter(Boolean)
+  const bar = [], other = []
+  for (const b of files) {
+    const r = b.roots || {}
+    bar.push(...(r.bookmark_bar?.children || []).map(convChromium))
+    other.push(...(r.other?.children || []).map(convChromium))
+    if (r.synced?.children?.length) other.push({ type: 'folder', title: 'Mobile bookmarks', children: r.synced.children.map(convChromium) })
+    // Opera's extra roots
+    const cr = r.custom_root
+    if (cr && typeof cr === 'object') {
+      if (cr.userRoot?.children?.length) other.push(...cr.userRoot.children.map(convChromium))
+      if (cr.speedDial?.children?.length) other.push({ type: 'folder', title: 'Speed Dial', children: cr.speedDial.children.map(convChromium) })
+      if (cr.unsorted?.children?.length) other.push({ type: 'folder', title: 'Unsorted', children: cr.unsorted.children.map(convChromium) })
+    }
   }
-  return { bar, other }
+  // the same bookmark can be in both files (e.g. after Chrome moved them to the account): keep it once
+  const seen = new Set()
+  const dedupe = (list) => list.filter(Boolean).map((n) => {
+    if (n.type === 'folder') { const children = dedupe(n.children || []); return children.length ? { ...n, children } : null }
+    if (!n.url || seen.has(n.url)) return null
+    seen.add(n.url); return n
+  }).filter(Boolean)
+  const outBar = dedupe(bar), outOther = dedupe(other)
+  // two "Mobile bookmarks" folders (one per file) become one
+  const mobile = outOther.filter((n) => n.type === 'folder' && n.title === 'Mobile bookmarks')
+  if (mobile.length > 1) { mobile[0].children = mobile.flatMap((m) => m.children); for (const m of mobile.slice(1)) outOther.splice(outOther.indexOf(m), 1) }
+  return { bar: outBar, other: outOther }
 }
 
 function localizedName(extDir, manifest, key) {

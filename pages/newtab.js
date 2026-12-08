@@ -9,6 +9,200 @@ const DEFAULT_STYLE = {
   font: 'theme', align: 'center', width: 'normal', radius: -1, border: -1,
   shadow: true, scale: 100, gap: 36, motion: true, layout: 'stack',
 }
+// ── search suggestions for the home page search box (same list as the address bar) ──
+const ICONS = {
+  search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg>',
+  history: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
+  bookmark: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"><path d="M6.5 3.5h11v17l-5.5-4-5.5 4z"/></svg>',
+  go: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h13M13 6l6 6-6 6"/></svg>',
+}
+function attachSuggestions(form, input) {
+  const list = h('ul', { class: 'sugg', hidden: true, role: 'listbox' })
+  form.append(list)
+  let local = [], remote = [], items = [], sel = -1, typed = '', timer = null, seq = 0
+  const merge = () => {
+    const [first, ...rest] = local
+    if (!first) return []
+    const seen = new Set([first.url])
+    const pick = (arr, n) => arr.filter((x) => !seen.has(x.url) && seen.add(x.url)).slice(0, n)
+    const sugg = pick(remote, 6)
+    return [first, ...sugg, ...pick(rest.filter((x) => x.type !== 'search'), sugg.length ? 3 : 7)].slice(0, 9)
+  }
+  const close = () => { list.hidden = true; items = []; sel = -1; form.closest('.w')?.classList.remove('sugg-open') }
+  const draw = () => {
+    if (!items.length || document.body.classList.contains('editing')) return close()
+    list.replaceChildren(...items.map((it, i) => {
+      const t = h('span', { class: 't' })
+      const q = typed.trim()
+      if ((it.type === 'suggest') && q && it.title.toLowerCase().startsWith(q.toLowerCase())) t.append(it.title.slice(0, q.length), h('b', { text: it.title.slice(q.length) }))
+      else t.textContent = it.type === 'search' ? q : it.title
+      const k = h('span', { class: 'k' }); k.innerHTML = ICONS[it.type === 'suggest' ? 'search' : it.type] || ICONS.search
+      const li = h('li', { class: i === sel ? 'sel' : '', role: 'option' }, k, t)
+      if (it.type === 'bookmark' || it.type === 'history') li.append(h('span', { class: 'u', text: it.url.replace(/^https?:\/\/(www\.)?/, '') }))
+      li.onmousedown = (e) => { e.preventDefault(); go(it) }
+      li.onmousemove = () => { if (sel !== i) { sel = i; list.querySelectorAll('li').forEach((x, j) => x.classList.toggle('sel', j === i)) } }
+      return li
+    }))
+    list.hidden = false
+    form.closest('.w')?.classList.add('sugg-open')
+  }
+  const go = (it) => { close(); call('navigate', it.url) }
+  input.addEventListener('input', async () => {
+    typed = input.value
+    const t = typed, my = ++seq
+    if (!t.trim()) { local = []; remote = []; return close() }
+    remote = remote.filter((r) => r.title.toLowerCase().startsWith(t.trim().toLowerCase()))
+    local = await call('suggest.local', t)
+    if (my !== seq) return
+    items = merge(); sel = 0; draw()
+    clearTimeout(timer)
+    timer = setTimeout(async () => {
+      const got = await call('suggest.remote', t).catch(() => [])
+      if (my !== seq || input.value !== t) return
+      remote = got
+      const before = items[sel]?.url
+      items = merge(); sel = Math.max(0, items.findIndex((x) => x.url === before)); draw()
+    }, 60)
+  })
+  input.addEventListener('keydown', (e) => {
+    if (list.hidden || !items.length) return
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault()
+      sel = (sel + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length
+      const it = items[sel]
+      input.value = it.type === 'search' ? typed : it.type === 'suggest' ? it.title : it.url
+      draw()
+    } else if (e.key === 'Enter') {
+      e.preventDefault(); go(items[sel] || items[0])
+    } else if (e.key === 'Escape') {
+      input.value = typed; close()
+    }
+  })
+  input.addEventListener('blur', () => setTimeout(close, 120))
+  input.addEventListener('focus', () => { if (input.value.trim() && local.length) { items = merge(); sel = 0; draw() } })
+}
+
+// ── greeting: depends on the time of day, the day of the week and the date ──
+// Each message is [words, punctuation, noName?] so a name can go in between: "Still up, Sam?"
+const GREETINGS = {
+  late: [['Still up', '?'], ['Burning the midnight oil', '.'], ['The night owl shift', '.'], ['Quiet hours', '.'], ['Can’t sleep', '?']],
+  morning: [['Good morning', '.'], ['Morning', '!'], ['Rise and shine', '.'], ['Coffee first, then the web', '.', true], ['Fresh start', '.']],
+  afternoon: [['Good afternoon', '.'], ['Hope the day’s going well', '.'], ['Afternoon', '!'], ['Keep going', '.'], ['Halfway there', '.']],
+  evening: [['Good evening', '.'], ['Evening', '!'], ['Time to unwind', '.'], ['Wrapping up the day', '?'], ['Nice to see you', '.']],
+  night: [['Good night', '.'], ['Almost bedtime', '.'], ['One last tab', '?'], ['Winding down', '?']],
+}
+const periodOf = (hr) => hr < 5 ? 'late' : hr < 12 ? 'morning' : hr < 17 ? 'afternoon' : hr < 22 ? 'evening' : 'night'
+function greetingExtras(d) {
+  const day = d.getDay(), m = d.getMonth() + 1, date = d.getDate(), period = periodOf(d.getHours())
+  if (m === 1 && date === 1) return [['Happy New Year', '!']]
+  if (m === 12 && date === 31) return [['Last day of the year', '.'], ['See you in the new year', '!']]
+  if (m === 12 && (date === 24 || date === 25 || date === 26)) return [['Merry Christmas', '!'], ['Happy holidays', '!']]
+  if (m === 2 && date === 14) return [['Happy Valentine’s Day', '.']]
+  if (m === 10 && date === 31) return [['Happy Halloween', '!']]
+  const out = []
+  if (m === 12 && date < 24) out.push(['Cozy December', '.'], [`${24 - date} day${24 - date === 1 ? '' : 's'} to Christmas Eve`, '.', true])
+  if (day === 1 && period === 'morning') out.push(['New week, clean slate', '.'], ['Happy Monday', '.'])
+  if (day === 5 && period !== 'morning') out.push(['Happy Friday', '!'], ['Weekend’s almost here', '.'])
+  if (day === 6 || day === 0) out.push([`Happy ${day === 6 ? 'Saturday' : 'Sunday'}`, '!'], ['Enjoy your weekend', '.'])
+  return out
+}
+let greetingPick = {}
+const greetingKey = () => { const d = new Date(); return d.toDateString() + '|' + periodOf(d.getHours()) }
+function greetingText(w) {
+  if (!w.timeBased) return w.text || 'Hello.'
+  const d = new Date(), name = (w.text || '').trim()
+  const period = periodOf(d.getHours())
+  let msg = GREETINGS[period][0]
+  const key = greetingKey()
+  if (w.varied !== false && greetingPick.key === key && greetingPick.named === !!name) msg = greetingPick.msg // same wording until the period changes
+  else if (w.varied !== false) {
+    // usually a time-of-day greeting; about one in three uses the day or date instead
+    const extras = greetingExtras(d)
+    let pool = extras.length && (Math.random() < 0.4 || extras.length === 1 && /New Year|Christmas|Halloween|Valentine/.test(extras[0][0])) ? extras : GREETINGS[period]
+    // never the same wording twice in a row (remembered across new tabs, on this computer only)
+    let last = ''
+    try { last = localStorage.getItem('argon-last-greeting') || '' } catch {}
+    // with a name set, only wordings that can greet you by name ("16 days to Christmas Eve" can't)
+    const named = name ? pool.filter((m) => !m[2]) : pool
+    if (named.length) pool = named
+    const fresh = pool.filter((m) => m[0] !== last)
+    msg = (fresh.length ? fresh : pool)[Math.floor(Math.random() * (fresh.length || pool.length))]
+    try { localStorage.setItem('argon-last-greeting', msg[0]) } catch {}
+    greetingPick = { key, msg, named: !!name }
+  }
+  return `${msg[0]}${name && !msg[2] ? ', ' + name : ''}${msg[1]}`
+}
+
+// ── the greeting types itself, now and then with a typo it corrects ──
+let greetTyped = ''
+const canAnimate = () => !editing && cfg?.style?.motion !== false && !matchMedia('(prefers-reduced-motion: reduce)').matches
+const NEAR = { q: 'wa', w: 'qeas', e: 'wrds', r: 'etdf', t: 'ryfg', y: 'tugh', u: 'yihj', i: 'uojk', o: 'ipkl', p: 'ol', a: 'qsz', s: 'adwxz', d: 'sfecx', f: 'dgrvc', g: 'fhtbv', h: 'gjybn', j: 'hkunm', k: 'jlim', l: 'ko', z: 'asx', x: 'zsdc', c: 'xdfv', v: 'cfgb', b: 'vghn', n: 'bhjm', m: 'njk' }
+const rnd = (a, b) => a + Math.random() * (b - a)
+function showGreeting(el, text) {
+  el.setAttribute('aria-label', text)
+  el.replaceChildren(h('span', { class: 'g-box' }, h('span', { class: 'g-size', text }), h('span', { class: 'g-type', 'aria-hidden': 'true', text })))
+}
+// a typing plan: ['t', char] types, ['b'] deletes one, ['p', ms] pauses
+function typingPlan(text) {
+  const ch = [...text], ops = []
+  const letterIdx = ch.map((c, i) => (i > 1 && NEAR[c.toLowerCase()] ? i : -1)).filter((i) => i > 0)
+  const typos = new Set()
+  if (letterIdx.length && Math.random() < 0.42) typos.add(letterIdx[Math.floor(Math.random() * letterIdx.length)])
+  for (let i = 0; i < ch.length; i++) {
+    if (typos.has(i)) {
+      const c = ch[i], near = NEAR[c.toLowerCase()]
+      const swap = Math.random() < 0.3 && /[a-z]/i.test(ch[i + 1] || '')
+      if (swap) { // two letters the wrong way round
+        ops.push(['t', ch[i + 1]], ['t', c], ['p', rnd(110, 220)], ['b'], ['b'])
+      } else { // a neighbouring key, noticed after 0–2 more letters
+        let wrong = near[Math.floor(Math.random() * near.length)]
+        if (c !== c.toLowerCase()) wrong = wrong.toUpperCase()
+        const extra = Math.min(Math.floor(rnd(0, 3)), ch.length - i - 1)
+        ops.push(['t', wrong]); for (let k = 1; k <= extra; k++) ops.push(['t', ch[i + k]])
+        ops.push(['p', rnd(110, 220)]); for (let k = 0; k <= extra; k++) ops.push(['b'])
+      }
+      ops.push(['p', rnd(25, 60)])
+    }
+    ops.push(['t', ch[i]])
+    if (/[.,!?]/.test(ch[i]) && i < ch.length - 1) ops.push(['p', rnd(120, 260)])
+  }
+  return ops
+}
+async function typeGreeting(el, text, { eraseFirst = false } = {}) {
+  const run = (el._run = (el._run || 0) + 1)
+  const alive = () => el.isConnected && el._run === run
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms))
+  el.setAttribute('aria-label', text)
+  const caret = h('span', { class: 'g-caret typing', 'aria-hidden': 'true' })
+  const typed = document.createTextNode('')
+  if (eraseFirst && el.querySelector('.g-type')) {
+    const old = el.querySelector('.g-type')
+    const keep = document.createTextNode(old.textContent)
+    old.replaceChildren(keep, caret)
+    while (keep.data.length && alive()) { keep.data = keep.data.slice(0, -1); await wait(rnd(22, 40)) }
+    if (!alive()) return
+    await wait(220)
+  }
+  const sizer = h('span', { class: 'g-size', text })
+  const line = h('span', { class: 'g-type', 'aria-hidden': 'true' }, typed, caret)
+  el.replaceChildren(h('span', { class: 'g-box' }, sizer, line))
+  // start once the tab is actually on screen (new tabs can open in the background)
+  if (document.visibilityState !== 'visible') await new Promise((r) => document.addEventListener('visibilitychange', function f() { if (document.visibilityState === 'visible') { document.removeEventListener('visibilitychange', f); r() } }))
+  try { await document.fonts.ready } catch {}
+  await wait(eraseFirst ? 0 : 280)
+  for (const [op, arg] of typingPlan(text)) {
+    if (!alive()) return
+    if (op === 't') { typed.data += arg; await wait(arg === ' ' ? rnd(30, 70) : rnd(45, 115)) }
+    else if (op === 'b') { typed.data = typed.data.slice(0, -1); await wait(rnd(28, 45)) }
+    else await wait(arg)
+  }
+  if (!alive()) return
+  typed.data = text // whatever happened, end on the exact text
+  caret.classList.remove('typing') // blink a few times, then fade away
+  await wait(2600)
+  if (alive()) caret.classList.add('gone')
+}
+
 const DEFAULT_HOME = () => ({
   widgets: [
     { id: uid(), type: 'element', title: true, tagline: true, size: 'm', align: 'left' },
@@ -24,13 +218,18 @@ const TYPES = {
   element: { name: 'Element tile', opts: [['title', 'bool', 'Show name'], ['tagline', 'bool', 'Show tagline'], ['size', 'size', 'Size'], ['align', 'align', 'Align']], def: { title: true, tagline: true, size: 'm', align: 'left' } },
   search: { name: 'Search box', opts: [['placeholder', 'text', 'Placeholder'], ['button', 'text', 'Button text'], ['size', 'size', 'Size']], def: { size: 'l' } },
   clock: { name: 'Clock', opts: [['h24', 'bool', '24-hour'], ['seconds', 'bool', 'Seconds'], ['date', 'bool', 'Show date'], ['size', 'size', 'Size'], ['align', 'align', 'Align']], def: { h24: true, seconds: false, date: true, size: 'l', align: 'center' } },
-  greeting: { name: 'Greeting', opts: [['timeBased', 'bool', '“Good morning…”'], ['text', 'text', 'Text / your name'], ['size', 'size', 'Size'], ['align', 'align', 'Align']], def: { timeBased: true, text: '', size: 'm', align: 'center' } },
+  greeting: { name: 'Greeting', opts: [['timeBased', 'bool', '“Good morning…”'], ['varied', 'bool', 'Vary the wording'], ['text', 'text', 'Text / your name'], ['size', 'size', 'Size'], ['align', 'align', 'Align']], def: { timeBased: true, varied: true, text: '', size: 'm', align: 'center' } },
   stats: { name: 'Privacy stats', opts: [['blocked', 'bool', 'Ads blocked'], ['data', 'bool', 'Data collected'], ['telemetry', 'bool', 'Telemetry'], ['size', 'size', 'Size']], def: { blocked: true, data: true, telemetry: true, size: 'm' } },
   topsites: { name: 'Most visited', opts: [['label', 'text', 'Heading'], ['count', 'num', 'How many', 2, 24], ['view', 'view', 'Look'], ['size', 'size', 'Size']], def: { count: 8, view: 'tiles', size: 'm', label: '' } },
   bookmarks: { name: 'Bookmarks', opts: [['label', 'text', 'Heading'], ['count', 'num', 'How many', 2, 48], ['view', 'view', 'Look'], ['size', 'size', 'Size']], def: { count: 12, view: 'icons', size: 'm', label: 'Bookmarks' } },
   links: { name: 'My links', opts: [['label', 'text', 'Heading'], ['items', 'links', 'Links'], ['view', 'view', 'Look'], ['size', 'size', 'Size']], def: { items: [], view: 'tiles', size: 'm', label: '' } },
   note: { name: 'Note', opts: [['label', 'text', 'Heading'], ['size', 'size', 'Size']], def: { text: '', size: 'm', label: '' } },
   divider: { name: 'Divider line', opts: [], def: {} },
+  weather: { name: 'Weather', opts: [['place', 'text', 'City'], ['units', 'choice', 'Units', [['c', '°C'], ['f', '°F']]], ['days', 'bool', 'Next days'], ['size', 'size', 'Size']], def: { place: '', units: 'c', days: true, size: 'm' } },
+  calendar: { name: 'Calendar', opts: [['weekStart', 'choice', 'Week starts', [['mon', 'Monday'], ['sun', 'Sunday']]], ['size', 'size', 'Size']], def: { weekStart: 'mon', size: 'm' } },
+  news: { name: 'News', opts: [['feed', 'choice', 'Source', [['tagesschau', 'Tagesschau'], ['spiegel', 'Spiegel'], ['heise', 'heise online'], ['bbc', 'BBC News'], ['verge', 'The Verge'], ['ars', 'Ars Technica'], ['hn', 'Hacker News'], ['custom', 'Your own feed…']]], ['customFeed', 'text', 'Own feed (RSS address)'], ['count', 'num', 'Headlines', 3, 12], ['size', 'size', 'Size']], def: { feed: 'tagesschau', customFeed: '', count: 5, size: 'm' } },
+  todo: { name: 'To-do list', opts: [['label', 'text', 'Heading'], ['size', 'size', 'Size']], def: { label: 'To do', list: '', size: 'm' } },
+  timer: { name: 'Timer', opts: [['minutes', 'num', 'Default minutes', 1, 90], ['size', 'size', 'Size']], def: { minutes: 25, size: 'm' } },
 }
 
 const PRESETS = [
@@ -114,6 +313,7 @@ function applyStyle() {
   const free = st.layout === 'free'
   document.body.classList.toggle('free-layout', free)
   $('#home').classList.toggle('free', free)
+  fitStage()
   $('#home').style.zoom = free ? '' : st.scale / 100
   r.setProperty('--wz', free ? st.scale / 100 : 1)
   const bg = $('#bgimg')
@@ -137,6 +337,47 @@ function sitesGrid(list, view) {
 }
 const label = (w) => (w.label ? h('div', { class: 'tag w-label', text: w.label }) : null)
 
+// ── helpers for the widgets ──
+const cleanErr = (e) => String(e?.message || e).replace(/^Error invoking remote method 'page': (Error: )?/, '')
+const ago = (t) => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'now' : m < 60 ? `${m} min` : m < 1440 ? `${Math.round(m / 60)} h` : new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short' }) }
+// a city guessed from your Mac's time zone (Europe/Berlin → Berlin), so weather works before you set one
+const tzCity = () => { try { const z = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; return z.includes('/') ? z.split('/').pop().replace(/_/g, ' ') : '' } catch { return '' } }
+// WMO weather codes → icon + words
+function wmo(code, day) {
+  if (code === 0) return [day ? 'sun' : 'moon', 'Clear']
+  if (code <= 2) return [day ? 'partly' : 'moon', code === 1 ? 'Mostly clear' : 'Partly cloudy']
+  if (code === 3) return ['cloud', 'Overcast']
+  if (code === 45 || code === 48) return ['fog', 'Fog']
+  if (code >= 51 && code <= 57) return ['rain', 'Drizzle']
+  if ((code >= 61 && code <= 67) || (code >= 80 && code <= 82)) return ['rain', code >= 80 ? 'Showers' : 'Rain']
+  if ((code >= 71 && code <= 77) || code === 85 || code === 86) return ['snow', 'Snow']
+  if (code >= 95) return ['storm', 'Thunderstorm']
+  return ['cloud', 'Cloudy']
+}
+const SV = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`
+const WX_ICONS = {
+  sun: SV('<circle cx="12" cy="12" r="4.2"/><path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M5.3 18.7l1.6-1.6M17.1 6.9l1.6-1.6"/>'),
+  moon: SV('<path d="M19.5 14.6A8 8 0 1 1 9.4 4.5a6.4 6.4 0 0 0 10.1 10.1z"/>'),
+  partly: SV('<path d="M8.5 5.2V3.6M3.6 8.5H2M4.9 4.9l1.1 1.1M12.1 4.9 11 6"/><path d="M5.6 10.6a3.5 3.5 0 0 1 6.3-2.2"/><path d="M7.5 19.5h9.8a3.6 3.6 0 0 0 .3-7.2 5 5 0 0 0-9.6 1.4 2.9 2.9 0 0 0-.5 5.8z"/>'),
+  cloud: SV('<path d="M7 19h10.4a4 4 0 0 0 .4-8 5.6 5.6 0 0 0-10.8 1.6A3.3 3.3 0 0 0 7 19z"/>'),
+  fog: SV('<path d="M4 9.5h16M2.5 13h19M4 16.5h16M7 20h10"/>'),
+  rain: SV('<path d="M7 15.5h10.4a4 4 0 0 0 .4-8 5.6 5.6 0 0 0-10.8 1.6A3.3 3.3 0 0 0 7 15.5z"/><path d="M8.5 18.5l-1 2M12.5 18.5l-1 2M16.5 18.5l-1 2"/>'),
+  snow: SV('<path d="M7 14.5h10.4a4 4 0 0 0 .4-8 5.6 5.6 0 0 0-10.8 1.6A3.3 3.3 0 0 0 7 14.5z"/><path d="M8.5 18v.01M12 19.5v.01M15.5 18v.01M10 21.5v.01M14 21.5v.01"/>'),
+  storm: SV('<path d="M7 14.5h10.4a4 4 0 0 0 .4-8 5.6 5.6 0 0 0-10.8 1.6A3.3 3.3 0 0 0 7 14.5z"/><path d="M12.5 14.5l-2 3.5h3l-2 3.5"/>'),
+}
+// a short soft chime when the timer ends (made on the spot, no sound files)
+function chime() {
+  try {
+    const ac = new AudioContext()
+    for (const [i, f] of [[0, 880], [0.18, 1175], [0.36, 1568]]) {
+      const o = ac.createOscillator(), g = ac.createGain()
+      o.type = 'sine'; o.frequency.value = f
+      g.gain.setValueAtTime(0, ac.currentTime + i); g.gain.linearRampToValueAtTime(0.18, ac.currentTime + i + 0.02); g.gain.exponentialRampToValueAtTime(0.001, ac.currentTime + i + 0.6)
+      o.connect(g); g.connect(ac.destination); o.start(ac.currentTime + i); o.stop(ac.currentTime + i + 0.65)
+    }
+  } catch {}
+}
+
 const RENDER = {
   element(w) {
     const b = info.brand
@@ -153,6 +394,7 @@ const RENDER = {
     const input = h('input', { type: 'text', autocomplete: 'off', spellcheck: 'false', placeholder: w.placeholder || `Search ${engine} or type an address` })
     const form = h('form', { class: 'search' }, input, h('button', { class: 'primary' }, w.button || 'Go'))
     form.onsubmit = (e) => { e.preventDefault(); if (input.value.trim()) call('navigate', input.value) }
+    attachSuggestions(form, input)
     return form
   },
   clock(w) {
@@ -161,10 +403,23 @@ const RENDER = {
     return el
   },
   greeting(w) {
-    const hr = new Date().getHours()
-    const g = hr < 5 ? 'Good night' : hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening'
-    const text = w.timeBased ? `${g}${w.text ? ', ' + w.text : ''}.` : (w.text || 'Hello.')
-    return h('div', { class: 'greeting', text })
+    const el = h('div', { class: 'greeting' })
+    const key = greetingKey()
+    el._key = key
+    const text = greetingText(w)
+    // typed out the first time it appears in this tab; shown instantly while editing or redrawn
+    if (greetTyped !== key && canAnimate()) { greetTyped = key; typeGreeting(el, text) }
+    else showGreeting(el, text)
+    // keeps up while the tab stays open: morning turns into afternoon, Friday into the weekend…
+    const timer = setInterval(() => {
+      if (!el.isConnected) return clearInterval(timer)
+      const k = greetingKey()
+      if (k === el._key) return
+      el._key = k; greetTyped = k
+      const next = greetingText(w)
+      if (canAnimate()) typeGreeting(el, next, { eraseFirst: true }); else showGreeting(el, next)
+    }, 30 * 1000)
+    return el
   },
   stats(w) {
     const cells = []
@@ -199,6 +454,127 @@ const RENDER = {
     return h('div', { class: 'note' }, label(w), ta)
   },
   divider() { return h('hr', { class: 'divider' }) },
+
+  weather(w) {
+    const box = h('div', { class: 'card-w weather' }, h('p', { class: 'muted', text: 'Loading weather…' }))
+    const place = (w.place || '').trim() || tzCity()
+    if (!place) { box.replaceChildren(h('p', { class: 'muted', text: 'Set your city in Customize → Weather.' })); return box }
+    call('weather.get', place, w.units).then((d) => {
+      const deg = (v) => `${Math.round(v)}°`
+      const [ico, text] = wmo(d.current.code, d.current.day)
+      const head = h('div', { class: 'wx-now' },
+        h('span', { class: 'wx-ico big' }), h('div', {}, h('div', { class: 'wx-temp', text: deg(d.current.temp) }), h('div', { class: 'wx-cond', text })),
+        h('div', { class: 'wx-meta' }, h('b', { text: d.place }), h('span', { text: `Feels ${deg(d.current.feels)} · wind ${Math.round(d.current.wind)} ${d.units === 'f' ? 'mph' : 'km/h'}` })))
+      head.querySelector('.wx-ico').innerHTML = WX_ICONS[ico]
+      const days = w.days === false ? null : h('div', { class: 'wx-days' }, d.daily.slice(1, 6).map((x) => {
+        const [i2] = wmo(x.code, true)
+        const cell = h('div', { class: 'wx-day' }, h('span', { class: 'tag', text: new Date(x.date + 'T12:00').toLocaleDateString(undefined, { weekday: 'short' }) }), h('span', { class: 'wx-ico' }), h('span', { class: 'wx-mm' }, h('b', { text: deg(x.max) }), ' ', h('span', { class: 'muted', text: deg(x.min) })))
+        cell.querySelector('.wx-ico').innerHTML = WX_ICONS[i2]
+        return cell
+      }))
+      box.replaceChildren(head, days || '')
+    }).catch((e) => box.replaceChildren(h('p', { class: 'muted', text: cleanErr(e) })))
+    return box
+  },
+
+  calendar(w) {
+    const box = h('div', { class: 'card-w calendar' })
+    let shown = new Date(); shown.setDate(1)
+    const draw = () => {
+      const today = new Date(), y = shown.getFullYear(), m = shown.getMonth()
+      const monStart = w.weekStart !== 'sun'
+      const names = [...Array(7)].map((_, i) => new Date(2024, 0, (monStart ? 1 : 7) + i).toLocaleDateString(undefined, { weekday: 'narrow' }))
+      const first = (new Date(y, m, 1).getDay() + (monStart ? 6 : 0)) % 7
+      const cells = []
+      for (let i = 0; i < 42; i++) {
+        const d = new Date(y, m, i - first + 1)
+        const cls = ['cal-d', d.getMonth() !== m ? 'out' : '', d.toDateString() === today.toDateString() ? 'today' : '', [0, 6].includes(d.getDay()) ? 'we' : ''].join(' ')
+        cells.push(h('span', { class: cls, text: d.getDate() }))
+        if (i >= 34 && d.getMonth() !== m && d.getDay() === (monStart ? 0 : 6)) break
+      }
+      box.replaceChildren(
+        h('div', { class: 'cal-head' },
+          h('button', { class: 'mini ghost', title: 'Previous month', onclick: () => { shown.setMonth(m - 1); draw() } }, '‹'),
+          h('button', { class: 'cal-title', title: 'Back to today', onclick: () => { shown = new Date(); shown.setDate(1); draw() } }, shown.toLocaleDateString(undefined, { month: 'long', year: 'numeric' })),
+          h('button', { class: 'mini ghost', title: 'Next month', onclick: () => { shown.setMonth(m + 1); draw() } }, '›')),
+        h('div', { class: 'cal-grid' }, names.map((n) => h('span', { class: 'cal-n tag', text: n })), cells))
+    }
+    draw()
+    return box
+  },
+
+  news(w) {
+    const box = h('div', { class: 'card-w news' }, h('p', { class: 'muted', text: 'Loading headlines…' }))
+    call('news.get', w.feed || 'tagesschau', w.customFeed).then((d) => {
+      box.replaceChildren(h('div', { class: 'tag w-label', text: d.source }),
+        h('ol', { class: 'news-list' }, d.items.slice(0, w.count || 5).map((it) =>
+          h('li', {}, h('a', { href: it.url, text: it.title }), it.time ? h('span', { class: 'muted news-t', text: ago(it.time) }) : ''))))
+    }).catch((e) => box.replaceChildren(h('p', { class: 'muted', text: cleanErr(e) })))
+    return box
+  },
+
+  todo(w) {
+    const box = h('div', { class: 'card-w todo' })
+    const items = () => (w.list || '').split('\n').filter(Boolean).map((l) => ({ done: l[0] === '1', text: l.slice(2) }))
+    const store = (list) => { w.list = list.map((x) => (x.done ? '1|' : '0|') + x.text.replace(/\n/g, ' ')).join('\n').slice(0, 5000); save() }
+    const draw = () => {
+      const list = items()
+      const input = h('input', { type: 'text', placeholder: 'Add a task and press Enter', class: 'todo-in' })
+      input.onkeydown = (e) => { if (e.key === 'Enter' && input.value.trim()) { list.push({ done: false, text: input.value.trim() }); store(list); draw(); box.querySelector('.todo-in').focus() } }
+      const done = list.filter((x) => x.done).length
+      box.replaceChildren(label(w) || '',
+        h('ul', { class: 'todo-list' }, list.map((x, i) => {
+          const cb = h('input', { type: 'checkbox' }); cb.checked = x.done
+          cb.onchange = () => { list[i].done = cb.checked; store(list); draw() }
+          return h('li', { class: x.done ? 'done' : '' }, h('label', {}, cb, h('span', { text: x.text })),
+            h('button', { class: 'todo-x', title: 'Remove', onclick: () => { list.splice(i, 1); store(list); draw() } }, '×'))
+        })),
+        input,
+        done ? h('button', { class: 'mini ghost todo-clear', onclick: () => { store(list.filter((x) => !x.done)); draw() } }, `Clear ${done} done`) : '')
+    }
+    draw()
+    return box
+  },
+
+  timer(w) {
+    const box = h('div', { class: 'card-w timer' })
+    const KEY = 'argon-timer-' + w.id
+    const load = () => { try { return JSON.parse(localStorage.getItem(KEY)) || null } catch { return null } }
+    const keep = (s) => { try { s ? localStorage.setItem(KEY, JSON.stringify(s)) : localStorage.removeItem(KEY) } catch {} }
+    let st = load() || { total: (w.minutes || 25) * 60e3, left: (w.minutes || 25) * 60e3, endAt: 0 }
+    const R = 54, C = 2 * Math.PI * R
+    const ring = h('div', { class: 'tm-ring' })
+    ring.innerHTML = `<svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="${R}" class="tm-bg"/><circle cx="60" cy="60" r="${R}" class="tm-fg" stroke-dasharray="${C}" stroke-dashoffset="0"/></svg>`
+    const time = h('div', { class: 'tm-time' })
+    const btn = h('button', { class: 'primary tm-go' })
+    const reset = h('button', { class: 'ghost' }, 'Reset')
+    const presets = h('div', { class: 'tm-presets' }, [5, 15, 25, 50].map((m) => h('button', { class: 'mini ghost', onclick: () => { st = { total: m * 60e3, left: m * 60e3, endAt: 0 }; keep(st); tick() } }, `${m} min`)))
+    const left = () => (st.endAt ? Math.max(0, st.endAt - Date.now()) : st.left)
+    const tick = () => {
+      if (!box.isConnected && box._started) return clearInterval(box._t)
+      box._started = true
+      const ms = left()
+      if (st.endAt && ms <= 0) { st = { ...st, left: 0, endAt: 0, done: true }; keep(st); chime() }
+      const s = Math.ceil(ms / 1000)
+      time.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+      ring.querySelector('.tm-fg').setAttribute('stroke-dashoffset', String(C * (1 - ms / st.total)))
+      btn.textContent = st.endAt ? 'Pause' : st.done ? 'Again' : ms < st.total ? 'Resume' : 'Start'
+      box.classList.toggle('running', !!st.endAt)
+      box.classList.toggle('finished', !!st.done && !st.endAt)
+    }
+    btn.onclick = () => {
+      if (st.endAt) st = { ...st, left: left(), endAt: 0 }
+      else if (st.done || left() <= 0) st = { total: st.total, left: st.total, endAt: Date.now() + st.total }
+      else st = { ...st, endAt: Date.now() + left(), done: false }
+      keep(st); tick()
+    }
+    reset.onclick = () => { st = { total: st.total, left: st.total, endAt: 0 }; keep(st); tick() }
+    ring.append(time)
+    box.append(ring, h('div', { class: 'tm-ctl' }, btn, reset), presets)
+    tick()
+    box._t = setInterval(tick, 250)
+    return box
+  },
 }
 
 function iconFor(url) {
@@ -213,9 +589,10 @@ function tickClock(el) {
   if (!h24) hh = hh % 12 || 12
   const mm = String(d.getMinutes()).padStart(2, '0')
   const t = el.querySelector('.time') || el.appendChild(h('div', { class: 'time' }))
-  t.replaceChildren(`${h24 ? String(hh).padStart(2, '0') : hh}:${mm}`,
-    el.dataset.sec ? h('span', { class: 'sec', text: ':' + String(d.getSeconds()).padStart(2, '0') }) : '',
-    ampm ? h('span', { class: 'sec', text: ampm }) : '')
+  const sec = el.dataset.sec ? h('span', { class: 'sec', text: String(d.getSeconds()).padStart(2, '0') }) : null
+  const ap = ampm ? h('span', { class: 'sec ampm', text: ampm.trim() }) : null
+  // seconds raised like a watch face; with AM/PM they share one small column (seconds on top)
+  t.replaceChildren(`${h24 ? String(hh).padStart(2, '0') : hh}:${mm}`, sec && ap ? h('span', { class: 'side' }, sec, ap) : (sec || ap || ''))
   let dt = el.querySelector('.date')
   if (el.dataset.date) {
     if (!dt) dt = el.appendChild(h('div', { class: 'tag date' }))
@@ -256,7 +633,7 @@ function render() {
       wrap.style.left = centreOf(w) + '%'
       wrap.style.translate = '-50% 0'
       wrap.style.top = (w.y ?? 10) + '%'
-      wrap.style.width = `min(${w.w || 480}px, calc(100vw - 24px))`
+      wrap.style.width = `min(${w.w || 480}px, calc(100% - 24px))`
       wrap.style.zIndex = String(i + 1)
     }
     if (editing) {
@@ -279,6 +656,41 @@ function render() {
 // ── free layout: drag anywhere, resize, snap ───
 const GRID = 8, SNAP = 10
 const pct = (v) => +v.toFixed(2)
+
+// ── free layout as a "slide" ──
+// Positions are stored relative to the page size the layout was arranged on (refW × refH).
+// Any other window shows the same composition scaled up or down as one piece, so nothing
+// slides into anything else when you go from full screen to a smaller window.
+function stageRef() {
+  const st = cfg.style
+  if (!st.refW || !st.refH) {
+    // layouts made before this existed: assume they were arranged full screen
+    // (full screen page = whole screen minus Argon's toolbar: 84 px, +26 with the bookmarks bar; side tabs: 46 + 26)
+    const side = settings?.tabLayout === 'side', bm = settings?.showBookmarksBar !== false
+    st.refW = Math.round((screen.width || innerWidth) - (side ? (settings.vtabWidth || 240) : 0))
+    st.refH = Math.round((screen.height || innerHeight) - (side ? 46 : 84) - (bm ? 26 : 0))
+    save()
+  }
+  return { w: st.refW, h: st.refH }
+}
+function fitStage() {
+  const main = $('#home')
+  if (!cfg || cfg.style.layout !== 'free') { main.style.removeProperty('width'); main.style.removeProperty('height'); main.style.removeProperty('transform'); main.style.removeProperty('left'); main.style.removeProperty('top'); return }
+  const ref = stageRef()
+  const s = Math.min(innerWidth / ref.w, innerHeight / ref.h)
+  main.style.width = ref.w + 'px'
+  main.style.height = ref.h + 'px'
+  main.style.left = Math.round((innerWidth - ref.w * s) / 2) + 'px'
+  main.style.top = Math.round((innerHeight - ref.h * s) / 2) + 'px'
+  main.style.transform = `scale(${s})`
+}
+addEventListener('resize', () => fitStage())
+// screen ↔ slide coordinates (the slide may be scaled)
+function stageBox() {
+  const ref = stageRef(), r = $('#home').getBoundingClientRect()
+  return { ...ref, left: r.left, top: r.top, s: r.width / ref.w || 1 }
+}
+const toStage = (r, S) => ({ left: (r.left - S.left) / S.s, top: (r.top - S.top) / S.s, width: r.width / S.s, height: r.height / S.s })
 // older layouts stored the LEFT edge (%); convert using the screen width they were made on
 function centreOf(w) {
   if (typeof w.cx === 'number') return w.cx
@@ -307,6 +719,7 @@ function toFreeLayout() {
   if (wasEditing) body.classList.add('editing')
   scrollTo(0, sy)
   cfg.style.layout = 'free'
+  cfg.style.refW = Math.round(vw); cfg.style.refH = Math.round(vh)
 }
 function guides(v, hz) {
   $('#guide-v').classList.toggle('on', v)
@@ -316,21 +729,22 @@ function startDrag(e, w) {
   if (e.button !== 0) return
   e.preventDefault()
   let el = $(`.w[data-id="${w.id}"]`)
-  const vw = innerWidth, vh = innerHeight
-  let r0 = el.getBoundingClientRect()
+  let S = stageBox(), vw = S.w, vh = S.h
+  let r0 = toStage(el.getBoundingClientRect(), S)
   const sx = e.clientX, sy = e.clientY
   let moved = false
   const onMove = (ev) => {
-    const dx = ev.clientX - sx, dy = ev.clientY - sy
-    if (!moved && Math.abs(dx) + Math.abs(dy) < 4) return
+    if (!moved && Math.abs(ev.clientX - sx) + Math.abs(ev.clientY - sy) < 4) return
     if (!moved) {
       // first real movement: switch to free placement (everything stays put)
       if (cfg.style.layout !== 'free') { toFreeLayout(); openWidget = w.id; render(); renderPanel(); el = $(`.w[data-id="${w.id}"]`) }
       $$('.w.selected').forEach((x) => x.classList.remove('selected'))
       el.classList.add('selected', 'dragging')
-      r0 = el.getBoundingClientRect()
+      S = stageBox(); vw = S.w; vh = S.h
+      r0 = toStage(el.getBoundingClientRect(), S)
     }
     moved = true
+    const dx = (ev.clientX - sx) / S.s, dy = (ev.clientY - sy) / S.s
     let left = Math.round((r0.left + dx) / GRID) * GRID
     let top = Math.round((r0.top + dy) / GRID) * GRID
     // snap to the page's centre lines
@@ -361,13 +775,14 @@ function startResize(e, w) {
   e.preventDefault(); e.stopPropagation()
   if (cfg.style.layout !== 'free') { toFreeLayout(); render() }
   const el = $(`.w[data-id="${w.id}"]`)
-  const r0 = el.getBoundingClientRect()
+  const S = stageBox()
+  const r0 = toStage(el.getBoundingClientRect(), S)
   const sx = e.clientX, w0 = r0.width
   el.classList.add('dragging')
   const onMove = (ev) => {
-    w.w = Math.max(120, Math.round((w0 + ev.clientX - sx) / GRID) * GRID)
-    w.cx = pct((r0.left + w.w / 2) / innerWidth * 100)
-    el.style.width = `min(${w.w}px, calc(100vw - 24px))`
+    w.w = Math.max(120, Math.round((w0 + (ev.clientX - sx) / S.s) / GRID) * GRID)
+    w.cx = pct((r0.left + w.w / 2) / S.w * 100)
+    el.style.width = `min(${w.w}px, calc(100% - 24px))`
     el.style.left = w.cx + '%'
   }
   const onUp = () => {
@@ -385,8 +800,9 @@ addEventListener('keydown', (e) => {
   e.preventDefault()
   const w = cfg.widgets.find((x) => x.id === openWidget)
   const step = e.shiftKey ? 10 : 1
-  w.cx = pct(centreOf(w) + k[0] * step / innerWidth * 100)
-  w.y = pct((w.y ?? 0) + k[1] * step / innerHeight * 100)
+  const ref = stageRef()
+  w.cx = pct(centreOf(w) + k[0] * step / ref.w * 100)
+  w.y = pct((w.y ?? 0) + k[1] * step / ref.h * 100)
   const el = $(`.w[data-id="${w.id}"]`)
   el.style.left = w.cx + '%'; el.style.top = w.y + '%'
   save()
@@ -462,6 +878,14 @@ function widgetOptions(w) {
       box.append(row(text, seg([['s', 'S'], ['m', 'M'], ['l', 'L'], ['xl', 'XL']], w.size || 'm', (v) => update(() => { w.size = v }))))
     } else if (kind === 'align') {
       box.append(row(text, seg([['left', 'Left'], ['center', 'Center'], ['right', 'Right']], w.align || 'left', (v) => update(() => { w.align = v }))))
+    } else if (kind === 'choice') {
+      const choices = a
+      if (choices.length <= 3) box.append(row(text, seg(choices, w[key] ?? choices[0][0], (v) => update(() => { w[key] = v }))))
+      else {
+        const sel = h('select', {}, choices.map(([v, t2]) => h('option', { value: v, text: t2, selected: (w[key] ?? choices[0][0]) === v })))
+        sel.onchange = () => update(() => { w[key] = sel.value })
+        box.append(row(text, sel))
+      }
     } else if (kind === 'view') {
       box.append(row(text, seg([['tiles', 'Tiles'], ['icons', 'Icons'], ['list', 'List']], w.view || 'tiles', (v) => update(() => { w.view = v }))))
     } else if (kind === 'links') {
@@ -511,7 +935,8 @@ function renderPanel() {
   panel.style.cssText = PANEL_VARS.map((k) => `${k}:${tv[k]}`).join(';') + ';--card:' + tv['--omni-bg']
   const head = h('div', { class: 'p-head' }, h('h2', { text: 'Customize' }),
     h('div', { class: 'row', style: 'gap:6px' },
-      h('button', { title: 'Hide this panel to reach elements behind it', onclick: () => document.body.classList.add('panel-min') }, '→'),
+      h('button', { title: 'Move the panel to the other side (or drag this header)', onclick: () => setPanelSide(panelSide() === 'left' ? 'right' : 'left') }, '⇄'),
+      h('button', { title: 'Hide this panel to reach elements behind it', onclick: () => document.body.classList.add('panel-min') }, panelSide() === 'left' ? '←' : '→'),
       h('button', { class: 'primary', onclick: () => setEditing(false) }, 'Done')))
   const layout = h('section', {}, h('h3', { text: 'Layout' }),
     row('Arrange', seg([['stack', 'Stacked'], ['free', 'Free']], st.layout, (v) => update(() => {
@@ -527,6 +952,13 @@ function renderPanel() {
       }) }, 'Center all'),
       h('button', { class: 'mini', title: 'Put everything back in a tidy column', onclick: () => update(() => { st.layout = 'stack' }) }, 'Tidy column')) : null)
 
+  // the browser's design (same as Settings › Appearance) – changes Argon everywhere
+  const design = h('section', {}, h('h3', { text: 'Design' }),
+    h('div', { class: 'designs' }, (themeList || []).map((th) => h('button', {
+      class: 'design' + (th.id === settings.theme ? ' on' : ''), title: th.description,
+      onclick: () => switchTheme(th.id),
+    }, h('b', { text: th.name }), h('span', { text: th.description })))),
+    h('p', { class: 'muted', style: 'font-size:12px;margin:8px 0 10px', text: 'Changes the whole browser, not just this page.' }))
   const presets = h('section', {}, h('h3', { text: 'Presets' }), h('div', { class: 'presets' }, PRESETS.map((p) =>
     // a preset only changes the *look*; layout, positions, size, spacing and background image stay
     h('button', { class: 'preset', onclick: () => update(() => {
@@ -592,8 +1024,65 @@ function renderPanel() {
     cfg = DEFAULT_HOME(); openWidget = null; render(); renderPanel(); save()
   } }, 'Reset home page'))
 
-  panel.replaceChildren(head, layout, presets, elements, colours, image, style, reset)
+  panel.replaceChildren(head, design, layout, presets, elements, colours, image, style, reset)
   panel.scrollTop = scroll
+}
+
+// ── the Customize panel can sit on the left or the right ──
+const panelSide = () => { try { return localStorage.getItem('argon-panel-side') === 'left' ? 'left' : 'right' } catch { return 'right' } }
+document.body.classList.toggle('panel-left', panelSide() === 'left')
+function setPanelSide(side, fromX) {
+  const panel = $('#panel')
+  const before = fromX ?? panel.getBoundingClientRect().left
+  try { localStorage.setItem('argon-panel-side', side) } catch {}
+  panel.style.transition = 'none'
+  panel.style.transform = ''
+  document.body.classList.toggle('panel-left', side === 'left')
+  // slide from where it was to its new side (FLIP)
+  const after = panel.getBoundingClientRect().left
+  panel.style.transform = `translateX(${before - after}px)`
+  void panel.offsetWidth
+  panel.style.transition = ''
+  panel.style.transform = ''
+  if (editing) renderPanel()
+}
+// drag the panel by its header; let go and it docks on the nearer side
+$('#panel').addEventListener('pointerdown', (e) => {
+  const head = e.target.closest('.p-head')
+  if (!head || e.target.closest('button, input, select') || e.button !== 0) return
+  const panel = $('#panel'), x0 = e.clientX, left0 = panel.getBoundingClientRect().left
+  let moved = false
+  panel.setPointerCapture(e.pointerId)
+  const move = (ev) => {
+    const dx = ev.clientX - x0
+    if (!moved && Math.abs(dx) < 4) return
+    moved = true
+    panel.style.transition = 'none'
+    panel.style.transform = `translateX(${dx}px)`
+    document.body.classList.add('panel-dragging')
+  }
+  const up = (ev) => {
+    panel.removeEventListener('pointermove', move); panel.removeEventListener('pointerup', up)
+    document.body.classList.remove('panel-dragging')
+    if (!moved) return
+    const nowLeft = left0 + (ev.clientX - x0)
+    const centre = nowLeft + panel.offsetWidth / 2
+    setPanelSide(centre < innerWidth / 2 ? 'left' : 'right', nowLeft)
+  }
+  panel.addEventListener('pointermove', move)
+  panel.addEventListener('pointerup', up)
+})
+
+// switch the browser's design from the Customize panel; redraw once the new theme has loaded
+let themeList = null
+async function switchTheme(id) {
+  if (id === settings.theme) return
+  const link = $('#theme')
+  const loaded = new Promise((r) => { link.addEventListener('load', r, { once: true }); setTimeout(r, 1500) })
+  settings = await call('settings.set', 'theme', id)
+  await loaded
+  render()
+  if (editing) renderPanel()
 }
 
 function setEditing(on) {
@@ -612,7 +1101,8 @@ addEventListener('hashchange', () => { if (location.hash === '#customize' && cfg
 ready.then(async (r) => {
   info = r.info
   settings = r.settings
-  const [home, st, sites, bms, ic] = await Promise.all([call('home.get'), call('stats'), call('topSites'), call('bookmarks.get'), call('favicons.map')])
+  const [home, st, sites, bms, ic, th] = await Promise.all([call('home.get'), call('stats'), call('topSites'), call('bookmarks.get'), call('favicons.map'), call('themes')])
+  themeList = th
   stats = st
   icons = ic || {}
   topSites = sites
@@ -620,7 +1110,9 @@ ready.then(async (r) => {
   const walk = (n) => { if (n.type === 'url') flat.push({ title: n.title, url: n.url, icon: iconFor(n.url) }); else (n.children || []).forEach(walk) }
   walk(bms.bar); walk(bms.other)
   bookmarksFlat = flat
+  if (info.personal) await new Promise((ok) => document.head.append(h('script', { src: '/personal/newtab.js', onload: ok, onerror: ok })))
   cfg = home && Array.isArray(home.widgets) ? home : DEFAULT_HOME()
+  cfg.widgets = cfg.widgets.filter((w) => TYPES[w.type]) // elements that no longer exist (e.g. the old radio)
   cfg.style = { ...DEFAULT_STYLE, ...(cfg.style || {}) }
   cfg._bgv = Date.now()
   if (cfg.style.layout === 'free' && cfg.widgets.some((w) => typeof w.cx !== 'number')) { cfg.widgets.forEach(centreOf); save() }

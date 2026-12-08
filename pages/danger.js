@@ -16,7 +16,7 @@ $('#tag').textContent = '⚠ ' + tag
 $('#title').textContent = title
 $('#desc').textContent = desc
 $('#url').textContent = url
-$('#why').textContent = 'Argon checked this address against community lists of known phishing and malware sites (malware-filter, built from PhishTank, OpenPhish, PhishStats and URLhaus). The check ran on this computer – the address was not sent anywhere. Lists can occasionally be wrong; continue only if you are sure this site is safe.'
+$('#why').textContent = 'Argon checked this address against community lists of known phishing and malware sites (malware-filter, built from OpenPhish, PhishTank, IPThreat and URLhaus). The check ran on this computer – the address was not sent anywhere. Lists can occasionally be wrong; continue only if you are sure this site is safe.'
 $('#back').onclick = () => { if (history.length > 1) history.back(); else location.href = `${location.protocol}//newtab/` }
 $('#proceed').onclick = async () => {
   await call('guard.proceed', url)

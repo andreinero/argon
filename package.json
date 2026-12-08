@@ -6,7 +6,8 @@
   "scripts": {
     "start": "electron .",
     "dist": "electron-builder --mac --dir",
-    "dist:dmg": "electron-builder --mac dmg"
+    "dist:dmg": "electron-builder --mac dmg",
+    "dist:win": "electron-builder --win --x64"
   },
   "author": "The Argon authors",
   "license": "MIT",
@@ -30,7 +31,8 @@
       "pages/**",
       "themes/**",
       "assets/**",
-      "package.json"
+      "package.json",
+      "personal/**"
     ],
     "mac": {
       "category": "public.app-category.productivity",
@@ -64,6 +66,38 @@
         "name": "HTML document",
         "role": "Viewer"
       }
-    ]
+    ],
+    "win": {
+      "icon": "assets/icon.png",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Argon",
+      "artifactName": "Argon-Setup-${version}.${ext}",
+      "installerLanguages": [
+        "en_US"
+      ],
+      "multiLanguageInstaller": false,
+      "warningsAsErrors": false,
+      "license": "build/installer-notice.txt"
+    }
   }
 }

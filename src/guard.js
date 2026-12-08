@@ -3,7 +3,7 @@
 //
 //  Before a page opens, its address is checked against two community lists of
 //  known phishing and malware sites (malware-filter by curbengh, built from
-//  PhishTank, OpenPhish, PhishStats and abuse.ch URLhaus). The check happens on
+//  OpenPhish, PhishTank, IPThreat and abuse.ch URLhaus). The check happens on
 //  this computer – the lists are downloaded as plain files once a day, and the
 //  addresses you visit are never sent anywhere (unlike Google Safe Browsing).
 // ─────────────────────────────────────────────────────────────

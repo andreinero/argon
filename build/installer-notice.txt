@@ -1,0 +1,26 @@
+Argon - what this browser sends, and to whom
+
+Argon has no telemetry, no crash reports, no accounts and no server of its own.
+It connects to other systems only for these reasons:
+
+- Ad and tracker filter lists (ublockorigin.github.io, easylist.to, pgl.yoyo.org, and
+  secure.fanboy.co.nz in strict mode), weekly.
+  Turn off: Settings > Shield & privacy > Block ads & trackers.
+- Phishing and malware lists (malware-filter.gitlab.io), daily. The sites you visit are
+  checked on your computer and never sent anywhere.
+  Turn off: Settings > Shield & privacy > Phishing & malware protection.
+- Search suggestions: what you type in the address bar goes to your search engine,
+  without cookies, never from private windows.
+  Turn off: Settings > Search > Search suggestions while you type.
+- Update check (registry.npmjs.org), weekly.
+  Turn off: Settings > Security updates > Check for updates weekly.
+- Icons for your bookmarks, fetched from each bookmarked site without cookies.
+  Turn off: Settings > Appearance > Website icons for bookmarks.
+- Home page weather and news widgets, only if you add them.
+- The Chrome Web Store, only when you install an extension.
+
+Everything else Argon loads is a page you opened or an extension you installed.
+Full privacy policy: https://github.com/andreinero/argon/blob/main/PRIVACY.md
+
+Argon is free software under the MIT license. Code signing for Windows is provided
+free of charge by SignPath.io, with a certificate by SignPath Foundation.

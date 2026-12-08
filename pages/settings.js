@@ -2,7 +2,7 @@ let S = {}
 const toast = (msg) => {
   const t = h('div', { class: 'toast', text: msg })
   document.body.append(t)
-  setTimeout(() => t.remove(), 2600)
+  setTimeout(() => t.remove(), Math.max(2600, msg.length * 70)) // longer messages stay up longer
 }
 const set = async (k, v) => { S = await call('settings.set', k, v); return S }
 
@@ -51,7 +51,33 @@ ready.then(async ({ settings, info }) => {
     draw()
     return box
   }
-  $('#opt-appearance').append(
+  // app icon picker
+  const iconRow = h('div', { class: 'opt', style: 'display:block' },
+    h('div', { class: 'txt' }, h('b', { text: 'App icon' }), h('span', { text: info.platform === 'win32'
+      ? 'The icon on the taskbar, in the Start menu and on your desktop shortcut. Changes right away; a taskbar pin may need a moment.'
+      : 'The icon in the Dock, Launchpad and Finder. Changes right away; the Dock may take a moment to show it while Argon is closed.' })),
+    h('div', { class: 'icon-grid', id: 'icon-grid' }))
+  const drawIcons = async () => {
+    const list = await call('appicon.list')
+    $('#icon-grid').replaceChildren(...list.map((ic) => h('button', {
+      class: 'icon-pick' + (ic.on ? ' on' : ''), title: ic.name,
+      onclick: async () => { await call('appicon.set', ic.id); toast(`App icon: ${ic.name}`); drawIcons() },
+    }, h('img', { src: ic.src, alt: '' }), h('span', { text: ic.name }))),
+    h('button', { class: 'icon-pick add', onclick: async () => { try { if (await call('appicon.custom')) { toast('App icon: your own'); drawIcons() } } catch (e) { toast(cleanErr(e)) } } },
+      h('i', { text: '+' }), h('span', { text: 'Your own…' })))
+  }
+  drawIcons()
+  // "pop up automatically" only means something while the mini player is on
+  let miniAutoRow = null
+  const syncMiniAuto = () => {
+    if (!miniAutoRow) return
+    const off = !S.miniPlayer
+    miniAutoRow.classList.toggle('disabled', off)
+    miniAutoRow.querySelector('input').disabled = off
+    miniAutoRow.title = off ? 'Turn on the mini player first' : ''
+  }
+  if (!['darwin', 'win32'].includes(info.platform)) iconRow.style.display = 'none' // Mac Dock and Windows shortcuts only
+  $('#opt-appearance').append(iconRow,
     h('div', { class: 'opt' }, h('div', { class: 'txt' }, h('b', { text: 'Light or dark' }), h('span', { text: 'For the browser and for websites that have a dark mode. Auto follows your Mac.' })),
       seg('colorScheme', [['system', 'Auto'], ['light', 'Light'], ['dark', 'Dark']])),
     toggle('forceDark', 'Force dark on all websites', 'When dark is active, light websites without their own dark mode are darkened too. Photos and videos keep their colours.'),
@@ -59,14 +85,19 @@ ready.then(async ({ settings, info }) => {
       seg('tabLayout', [['top', 'On top'], ['side', 'On the side']])),
     h('div', { class: 'opt' }, h('div', { class: 'txt' }, h('b', { text: 'Home page' }), h('span', { text: 'Add, remove and rearrange elements; change colours, fonts, background image and more.' })), h('a', { class: 'btn primary', href: location.protocol + '//newtab/#customize' }, 'Customize')),
     toggle('showBookmarksBar', 'Show bookmarks bar', 'Toggle anytime with ⌘⇧B.'),
+    toggle('miniPlayer', 'Mini player', 'When music or a video plays in a tab you’re not looking at, a small player pops up with play/pause, skip, a progress bar and volume. Drag it anywhere or shrink it to a bubble.', { onChange: () => syncMiniAuto() }),
+    miniAutoRow = toggle('miniAuto', 'Pop up automatically', 'Off: the player only opens when you click the ♪ button in the toolbar (it appears while something is playing).'),
     toggle('bookmarkIcons', 'Website icons for bookmarks', 'Fetched once directly from each bookmarked site (no cookies, never through Google), then kept on this computer.', { onChange: () => setTimeout(drawTree, 4000) }),
   )
+
+  syncMiniAuto()
 
   // ── search
   $('#engine').replaceChildren(...info.search.map((s) => h('option', { value: s.id, text: s.name, selected: s.id === S.searchEngine })))
   $('#engine').onchange = () => set('searchEngine', $('#engine').value)
   $('#home').value = S.homeUrl
   $('#home').onchange = () => set('homeUrl', $('#home').value.trim())
+  $('#opt-search').append(toggle('searchSuggestions', 'Search suggestions while you type', 'Like Chrome: what you type in the address bar is sent to your search engine so it can suggest searches. Sent without cookies, never from private windows, and never for web addresses. Turn off to keep suggestions to your own bookmarks and history.'))
 
   // ── shield
   const drawRules = async () => {
@@ -124,8 +155,12 @@ ready.then(async ({ settings, info }) => {
   // ── import
   $('#scan').onclick = scan
   $('#html').onclick = async () => {
-    const n = await call('bookmarks.importHtml')
-    if (n != null) { toast(`${n} bookmarks imported`); drawTree() }
+    try {
+      const r = await call('bookmarks.importHtml')
+      if (!r) return // picker cancelled
+      toast(r.folder ? `${r.count} bookmarks imported into “${r.folder}” at the start of the bookmarks bar` : `${r.count} bookmarks imported to your bookmarks bar`)
+      drawTree()
+    } catch (e) { toast(cleanErr(e)) }
   }
   if (location.hash === '#import') scan()
 
@@ -190,6 +225,7 @@ ready.then(async ({ settings, info }) => {
   // ── about
   $('#about-title').textContent = `${info.brand.name} — ${info.brand.symbol} ${info.brand.number}`
   $('#about-tag').textContent = info.brand.tagline
+  $('#about-tag').after(h('div', { class: 'row', style: 'margin:14px 0 4px' }, h('a', { class: 'btn', href: `${location.protocol}//welcome/` }, 'Show welcome tour')))
   $('#kv').replaceChildren(...[
     ['Version', info.version], ['Chromium', info.chrome], ['Electron', info.electron], ['Your data folder', info.dataDir],
   ].flatMap(([k, v]) => [h('dt', { text: k }), h('dd', { text: v })]))
@@ -244,7 +280,7 @@ function renderSource(src) {
     try {
       const r = await call('import.run', src.key, { bookmarks: bmBox.checked, extensions })
       report.replaceChildren(h('div', { class: 'report' },
-        h('b', { text: `${r.bookmarks} bookmarks imported.` }),
+        h('b', { text: r.folder ? `${r.bookmarks} bookmarks imported into “${r.folder}” at the start of the bookmarks bar.` : `${r.bookmarks} bookmarks imported.` }),
         r.extensions.length ? h('ul', {}, r.extensions.map((x) => h('li', { text: `${x.ok ? '✓' : '✕'} ${x.name} — ${x.how}` }))) : null))
       drawTree(); drawExtensions()
     } catch (e) { report.replaceChildren(h('div', { class: 'report', text: cleanErr(e) })) }

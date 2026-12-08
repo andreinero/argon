@@ -1,0 +1,98 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src data:; style-src 'self' 'unsafe-inline'; script-src 'self'">
+  <link rel="stylesheet" href="ui.css">
+  <link rel="stylesheet" id="theme" href="../themes/brutal.css">
+  <style>
+    html, body { background: transparent !important; margin: 0; overflow: hidden; height: 100%; user-select: none; -webkit-user-select: none; }
+    /* the card sits at a fixed spot inside this small transparent window; Argon moves the window */
+    #card { position: absolute; left: 10px; top: 10px; width: 344px; height: 88px; box-sizing: border-box; display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 12px; align-items: center; padding: 11px 12px;
+      background: var(--toolbar-bg); color: var(--fg); border: var(--border) solid var(--line); border-radius: var(--radius); box-shadow: var(--drop-shadow);
+      opacity: 0; transform: translateY(16px) scale(.97); transition: transform 240ms var(--ease, ease-out), opacity 180ms; cursor: grab; }
+    #card.in { transform: none; opacity: 1; }
+    body.dragging #card, body.dragging #bubble { cursor: grabbing; transition: none; }
+    #art { width: 64px; height: 64px; border-radius: calc(var(--radius) / 2); background: var(--surface) center / cover no-repeat; display: grid; place-items: center; font: 800 26px var(--font); color: var(--muted); cursor: pointer; overflow: hidden; }
+    #body { min-width: 0; display: grid; gap: 5px; }
+    #title { font: 650 13px/1.25 var(--font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; justify-self: start; max-width: 100%; }
+    #title:hover { text-decoration: underline; text-underline-offset: 2px; }
+    #artist { font: var(--label-font); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: -2px; }
+    #row { display: flex; align-items: center; gap: 4px; }
+    #row button { width: 28px; height: 26px; padding: 0; display: grid; place-items: center; border: 0; background: transparent; color: var(--fg); cursor: pointer; border-radius: calc(var(--radius) / 2); }
+    #row button:hover { background: var(--hover); }
+    #row button svg { width: 15px; height: 15px; }
+    #play { background: var(--accent) !important; color: var(--accent-fg) !important; width: 30px !important; }
+    /* sliders: progress (drag to jump) and volume */
+    #bar, #vbar { flex: 1; min-width: 0; height: 18px; display: grid; align-items: center; cursor: pointer; margin-left: 6px; touch-action: none; }
+    #bar i, #vbar i { display: block; height: 3px; background: var(--line-soft, var(--muted)); position: relative; border-radius: 3px; transition: height 120ms; }
+    #bar:hover i, #bar.drag i, #vbar:hover i, #vbar.drag i { height: 5px; }
+    #bar b, #vbar b { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--accent); border-radius: 3px; }
+    #bar em, #vbar em { position: absolute; top: 50%; left: 0; width: 12px; height: 12px; border-radius: 50%; background: var(--accent); border: 2px solid var(--toolbar-bg); box-sizing: border-box;
+      transform: translate(-50%, -50%) scale(0); transition: transform 140ms cubic-bezier(.34, 1.56, .64, 1); }
+    #bar:hover em, #bar.drag em, #vbar:hover em, #vbar.drag em { transform: translate(-50%, -50%) scale(1); }
+    #volbox { display: none; flex: 1; align-items: center; gap: 8px; min-width: 0; }
+    #row.vol-open #bar, #row.vol-open #time { display: none; }
+    #row.vol-open #volbox { display: flex; animation: vol-in 160ms ease-out; }
+    @keyframes vol-in { from { opacity: 0; transform: translateX(10px); } }
+    #vpct { font: var(--label-font); color: var(--muted); font-variant-numeric: tabular-nums; min-width: 30px; text-align: right; }
+    #vol { width: 26px !important; color: var(--muted) !important; }
+    #row.vol-open #vol { color: var(--accent) !important; }
+    #time { font: var(--label-font); color: var(--muted); font-variant-numeric: tabular-nums; min-width: 34px; text-align: right; }
+    .corner { position: absolute; top: -9px; width: 20px; height: 20px; border-radius: 50%; border: var(--border) solid var(--line); background: var(--toolbar-bg); color: var(--fg); font: 700 11px/1 var(--font); cursor: pointer; display: grid; place-items: center; opacity: 0; transition: opacity 150ms; padding: 0; }
+    #close { right: -9px; }
+    #min { right: 16px; }
+    #card:hover .corner { opacity: 1; }
+
+    /* minimised: a small cover bubble with dancing bars while music plays */
+    /* left/top land on the same screen pixel at both window sizes (372×118 card, 80×80 bubble) */
+    #bubble { position: absolute; left: calc(10px + var(--fx, 0) * (100vw - 80px)); top: calc(10px + var(--fy, 1) * (100vh - 80px)); width: 56px; height: 56px; box-sizing: border-box; border: var(--border) solid var(--line); border-radius: var(--radius); box-shadow: var(--drop-shadow);
+      background: var(--toolbar-bg) center / cover no-repeat; display: grid; place-items: center; cursor: grab; overflow: hidden;
+      opacity: 0; transform: scale(.85); transition: transform 220ms var(--ease, ease-out), opacity 160ms; }
+    #bubble.in { opacity: 1; transform: none; }
+    #bubble .note { font: 800 22px var(--font); color: var(--muted); }
+    #eq { position: absolute; right: 4px; bottom: 4px; display: flex; align-items: flex-end; gap: 2px; height: 14px; padding: 3px; background: var(--accent); border-radius: calc(var(--radius) / 2); }
+    #eq i { width: 3px; height: 4px; background: var(--accent-fg); border-radius: 1px; }
+    #bubble.playing #eq i { animation: eq 900ms ease-in-out infinite; }
+    #bubble.playing #eq i:nth-child(2) { animation-delay: -300ms; } #bubble.playing #eq i:nth-child(3) { animation-delay: -600ms; }
+    @keyframes eq { 0%, 100% { height: 3px; } 50% { height: 12px; } }
+    /* the morph between card and bubble */
+    #morph { position: absolute; box-sizing: border-box; overflow: hidden; pointer-events: none; z-index: 5;
+      background: var(--toolbar-bg); border: var(--border) solid var(--line); border-radius: var(--radius); box-shadow: var(--drop-shadow); }
+    #morph .m-art { position: absolute; background: var(--surface) center / cover no-repeat; border-radius: calc(var(--radius) / 2); display: grid; place-items: center; font: 800 24px var(--font); color: var(--muted); }
+    #morph .m-ghost { position: absolute; left: 88px; top: 11px; right: 12px; display: grid; gap: 5px; transform-origin: left center; }
+    #morph .m-ghost b { font: 650 13px/1.25 var(--font); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--fg); }
+    #morph .m-ghost span { font: var(--label-font); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #bubble.pop { animation: pop 360ms cubic-bezier(.34, 1.56, .64, 1); }
+    @keyframes pop { 0% { transform: scale(.92); } 60% { transform: scale(1.07); } 100% { transform: none; } }
+    #bubble.pop #eq { animation: eq-in 320ms 120ms cubic-bezier(.34, 1.56, .64, 1) both; }
+    @keyframes eq-in { from { transform: scale(0) rotate(-30deg); } }
+    #card.reveal #body, #card.reveal .corner { animation: body-in 300ms cubic-bezier(.2, .8, .2, 1) both; }
+    @keyframes body-in { from { opacity: 0; transform: translateX(-14px); } }
+    [hidden] { display: none !important; }
+    @media (prefers-reduced-motion: reduce) { #card, #bubble { transition: none; } #bubble.playing #eq i { animation: none; height: 8px; } }
+  </style>
+</head>
+<body>
+  <div id="card" role="region" aria-label="Now playing" hidden>
+    <div id="art" title="Go to this tab"></div>
+    <div id="body">
+      <div id="title" title="Go to this tab"></div>
+      <div id="artist"></div>
+      <div id="row">
+        <button id="prev" title="Previous"></button>
+        <button id="play" title="Play / pause"></button>
+        <button id="next" title="Next"></button>
+        <div id="bar" title="Drag to jump"><i><b id="fill"></b><em id="knob"></em></i></div>
+        <span id="time"></span>
+        <div id="volbox"><div id="vbar" title="Volume"><i><b id="vfill"></b><em id="vknob"></em></i></div><span id="vpct"></span></div>
+        <button id="vol" title="Volume (click to mute)"></button>
+      </div>
+    </div>
+    <button id="min" class="corner" title="Minimise">–</button>
+    <button id="close" class="corner" title="Hide until the next song">×</button>
+  </div>
+  <div id="bubble" title="Click to expand · drag to move" hidden><span class="note">♪</span><span id="eq"><i></i><i></i><i></i></span></div>
+  <script src="mini.js"></script>
+</body>
+</html>

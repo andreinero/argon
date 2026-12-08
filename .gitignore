@@ -4,3 +4,6 @@ backups/
 .DS_Store
 *.log
 .update-*.bak
+website/standalone/
+website/*-version.html
+personal/

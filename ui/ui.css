@@ -301,3 +301,6 @@ body.split-dragging #split-focus { transition: none; }
 /* the two tabs of a split are drawn as one joined pair */
 .tab.in-split:not(.active) { background: color-mix(in srgb, var(--accent) 8%, transparent); }
 body:not(.vertical) .tab.in-split.split-b::before { display: block !important; border-left: 2px dotted var(--accent); top: 10px; bottom: 10px; }
+
+/* ♪ button: shows while something plays; lit while the mini player is open */
+#media-btn.on { color: var(--accent); }

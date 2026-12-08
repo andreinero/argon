@@ -42,6 +42,7 @@ $('menu').innerHTML = I.menu
 $('downloads').innerHTML = I.down
 $('extensions').innerHTML = I.puzzle
 $('pip').innerHTML = I.pip
+$('media-btn').innerHTML = I.note
 $('split').innerHTML = I.split
 $('boost').innerHTML = I.bolt
 $('vcollapse').innerHTML = I.sideL
@@ -92,6 +93,7 @@ addEventListener('mousedown', (e) => { if (!e.target.closest('#extensions, #boos
 const rectOf = (el) => { const r = el.getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: r.height } }
 $('extensions').onclick = () => A.send('ext-menu', rectOf($('extensions')))
 $('pip').onclick = () => { replay($('pip'), 'pop'); A.send('pip') }
+$('media-btn').onclick = () => { replay($('media-btn'), 'pop'); A.send('mini-toggle') }
 $('split').onclick = () => A.send('split')
 
 // ── split view: frame around the active pane + draggable divider ──
@@ -265,10 +267,12 @@ let editing = false, items = [], sel = -1, typed = ''
 
 const pretty = (u) => u.replace(/^https:\/\//, '').replace(/^([^/]+)\/$/, '$1')
 
+let focusVal = null // what the bar showed when it got focus – if you haven't typed since, state updates may replace it
 url.onfocus = () => {
   editing = true
   omni.classList.add('focused')
   if (S) url.value = S.url
+  focusVal = url.value
   setTimeout(() => url.select(), 0)
 }
 url.onblur = () => {
@@ -280,21 +284,48 @@ url.onblur = () => {
     if (S) url.value = pretty(S.url)
   }, 180)
 }
+// Chrome-style list: what you typed first, then the search engine's suggestions,
+// then matching bookmarks & history. Local results show instantly; the engine's
+// suggestions are merged in as soon as they arrive.
+let local = [], remote = [], remoteFor = '', remoteTimer = null
+const merge = () => {
+  const [first, ...rest] = local
+  if (!first) return []
+  const seen = new Set([first.url])
+  const pick = (arr, n) => arr.filter((x) => !seen.has(x.url) && seen.add(x.url)).slice(0, n)
+  const sites = rest.filter((x) => x.type !== 'search')
+  const tail = rest.filter((x) => x.type === 'search')
+  const sugg = pick(remote, remote.length ? 6 : 0)
+  return [first, ...sugg, ...pick(sites, sugg.length ? 3 : 7), ...pick(tail, 1)].slice(0, 10)
+}
 url.oninput = async () => {
   typed = url.value
   const t = typed
+  if (t.trim() !== remoteFor) remote = remote.filter((r) => r.title.toLowerCase().startsWith(t.trim().toLowerCase()))
   const res = await A.suggest(t)
   if (t !== url.value) return
-  items = res
+  local = res
+  items = merge()
   sel = items.length ? 0 : -1
   drawOverlay()
+  clearTimeout(remoteTimer)
+  remoteTimer = setTimeout(async () => {
+    const want = t.trim()
+    const got = await A.suggestRemote(t)
+    if (t !== url.value || !local.length) return // typed on, or the list was closed meanwhile
+    remoteFor = want; remote = got
+    const before = items[sel]?.url
+    items = merge()
+    sel = Math.max(0, items.findIndex((x) => x.url === before))
+    drawOverlay()
+  }, 60)
 }
 url.onkeydown = (e) => {
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
     if (!items.length) return
     e.preventDefault()
     sel = (sel + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length
-    url.value = items[sel].type === 'search' ? typed : items[sel].url
+    url.value = items[sel].type === 'search' ? typed : items[sel].type === 'suggest' ? items[sel].title : items[sel].url
     drawOverlay()
   } else if (e.key === 'Enter') {
     e.preventDefault()
@@ -316,16 +347,16 @@ function drawOverlay() {
   const r = omni.getBoundingClientRect()
   const rowH = 34
   A.send('overlay', {
-    items, selected: sel, brand: S?.brand,
+    items, selected: sel, brand: S?.brand, query: typed,
     rect: { x: r.left, y: r.bottom + 4, width: r.width, height: items.length * rowH + 8 },
   })
 }
 function closeOverlay() {
-  items = []; sel = -1
+  items = []; sel = -1; local = []; remote = []; remoteFor = ''; clearTimeout(remoteTimer)
   A.send('overlay-hide')
 }
 A.on('overlay-pick', (i) => { if (items[i]) go(items[i].url) })
-A.on('focus-omnibox', () => { url.focus(); url.select() })
+A.on('focus-omnibox', (o) => { url.focus(); if (o && o.blank) { url.value = ''; focusVal = '' } url.select() })
 
 // ── find in page ──────────────────────────────
 const find = $('find')
@@ -494,7 +525,9 @@ A.on('state', (state) => {
   $('vcollapse').title = state.vtabCollapsed ? 'Expand sidebar' : 'Collapse sidebar'
   if (wasVertical !== (state.tabLayout === 'side')) requestAnimationFrame(reportInsets)
   document.body.classList.toggle('fullscreen', state.fullscreen)
+  const wasHtmlFs = document.body.classList.contains('html-fs')
   document.body.classList.toggle('html-fs', state.htmlFullscreen)
+  if (wasHtmlFs && !state.htmlFullscreen) { setTimeout(reportInsets, 50); setTimeout(reportInsets, 400) } // toolbar is back
   renderTabs()
 
   $('back').disabled = !state.canGoBack
@@ -504,6 +537,7 @@ A.on('state', (state) => {
   // a different tab/pane became active → show its address (unless the user is typing right now)
   if (editing && state.active !== lastActive && !(document.hasFocus() && document.activeElement === url)) editing = false
   if (!editing) url.value = pretty(state.url)
+  else if (url.value === focusVal && url.value !== state.url) { url.value = state.url; focusVal = url.value; url.select() } // nothing typed yet: follow the tab
   url.placeholder = `Search ${state.searchName} or enter address`
   const internal = state.url.startsWith(state.brand.scheme + '://')
   $('secure').textContent = !state.url ? '' : internal ? state.brand.symbol : state.url.startsWith('https://') ? '' : 'NOT SECURE'
@@ -514,6 +548,9 @@ A.on('state', (state) => {
   $('star').classList.toggle('on', state.bookmarked)
   $('star').hidden = !state.url || internal
   $('pip').hidden = !state.hasVideo
+  $('media-btn').hidden = !state.media
+  $('media-btn').classList.toggle('on', !!state.media?.open)
+  $('media-btn').title = state.media?.open ? 'Hide the music player' : 'Show the music player'
   $('split').innerHTML = state.splitRects ? I.splitOn : I.split
   $('split').classList.toggle('on', !!state.splitRects)
   $('split').title = state.splitRects ? 'Split view options' : 'Split view (⌘⌥S)'

@@ -44,6 +44,34 @@ if (/^https?:$/.test(location.protocol)) {
     natives.set(patched, 'function toString() { [native code] }')
     Function.prototype.toString = patched
   })()`).catch(() => {})
+  // Music sites tell the browser what's playing through the Media Session API (it's what makes
+  // the Mac's media keys work). Remember their controls so Argon's mini player can use them too.
+  webFrame.executeJavaScript(`(() => {
+    if (!window.MediaSession || window[Symbol.for('argon.media')]) return
+    const proto = MediaSession.prototype, ms = navigator.mediaSession
+    const setAction = proto.setActionHandler, setPos = proto.setPositionState
+    const handlers = new Map()
+    let pos = null
+    const shown = new Map(), ts = Function.prototype.toString
+    const wrap = { setActionHandler(action, fn) { try { if (fn) handlers.set(action, fn); else handlers.delete(action) } catch {} return setAction.call(this, action, fn) },
+      setPositionState(st) { try { pos = st && st.duration ? { d: st.duration, t: st.position || 0, r: st.playbackRate || 1, at: performance.now() } : null } catch {} return setPos.call(this, st) } }
+    for (const k of ['setActionHandler', 'setPositionState']) { shown.set(wrap[k], ts.call(proto[k])); Object.defineProperty(proto, k, { ...Object.getOwnPropertyDescriptor(proto, k), value: wrap[k] }) }
+    // players that never join the page (new Audio() on Spotify, SoundCloud…): remember them when they play
+    const seen = new WeakSet(), refs = new Set(), play = HTMLMediaElement.prototype.play
+    const playWrap = { play() { try { if (!seen.has(this)) { seen.add(this); refs.add(new WeakRef(this)) } } catch {} return play.apply(this, arguments) } }.play
+    shown.set(playWrap, ts.call(play))
+    Object.defineProperty(HTMLMediaElement.prototype, 'play', { ...Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'play'), value: playWrap })
+    const els = () => { const out = []; for (const r of refs) { const e = r.deref(); if (e) out.push(e); else refs.delete(r) } return out }
+    const toString = { toString() { return shown.has(this) ? shown.get(this) : ts.call(this) } }.toString
+    shown.set(toString, ts.call(ts))
+    Object.defineProperty(Function.prototype, 'toString', { ...Object.getOwnPropertyDescriptor(Function.prototype, 'toString'), value: toString })
+    Object.defineProperty(window, Symbol.for('argon.media'), { value: Object.freeze({
+      has: (a) => handlers.has(a),
+      act: (a, extra) => { const f = handlers.get(a); if (!f) return false; try { f({ action: a, ...(extra || {}) }); return true } catch { return false } },
+      pos: () => pos && { d: pos.d, t: Math.min(pos.d, pos.t + (ms.playbackState === 'playing' ? (performance.now() - pos.at) / 1000 * pos.r : 0)) },
+      els,
+    }) })
+  })()`).catch(() => {})
 }
 const SCHEME = 'argon'
 

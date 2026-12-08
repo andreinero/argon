@@ -2,93 +2,252 @@
 
 Argon is the browser I wanted and couldn't find: Chrome's engine, an ad blocker that's just there, and nothing phoning home. It's named after element 18, the noble gas that doesn't react with anything. That felt right for a browser that's supposed to leave you alone.
 
-It runs on Chromium (through Electron), so websites work like they do in Chrome. The design is minimal and a little brutalist, with thick borders, hard shadows and monospace labels. If that's not your thing, there's a softer theme too, and themes are just CSS files.
+Under the hood it's Chromium (through Electron), so websites work the way they do in Chrome, and so do Chrome extensions. On top of that sits a small, opinionated browser: a built-in blocker, fingerprint protection, local phishing warnings, a home page you can build yourself, and no account, telemetry or server of any kind.
 
-It's free and it will stay free.
+It's free, it's MIT licensed, and it will stay that way.
+
+**Status:** version 0.1.0, early but usable every day. It runs on macOS (Apple Silicon) and Windows 10/11 (x64). It's been used mostly on a Mac so far, and Windows is newer, so expect a few rough edges there.
+
+## Contents
+
+- [What's in it](#whats-in-it)
+- [What Argon connects to](#what-argon-connects-to)
+- [Install](#install)
+- [Updates](#updates)
+- [Build it yourself](#build-it-yourself)
+- [Shortcuts](#shortcuts)
+- [Where your data lives](#where-your-data-lives)
+- [How the code is laid out](#how-the-code-is-laid-out)
+- [Limits, honestly](#limits-honestly)
+- [Code signing policy](#code-signing-policy)
+- [License](#license)
 
 ## What's in it
 
-**Blocking.** The uBlock Origin, EasyList and EasyPrivacy lists are built in, and they handle YouTube ads too. Strict mode also gets rid of cookie banners. Click the counter in the toolbar if you want to pause it for one site.
+### Blocking
 
-**Privacy.** No telemetry, no accounts, no sync, no crash reports. Third-party cookies are blocked, http links get upgraded to https, sites get a Global Privacy Control signal, and WebRTC can't leak your local IP. Address bar suggestions only come from your own history and bookmarks. [PRIVACY.md](PRIVACY.md) lists every connection Argon makes on its own. It's a short list.
+Ads and trackers are blocked before the request leaves your computer. Argon uses the same lists uBlock Origin does, downloaded straight from the people who maintain them:
 
-**Fingerprint protection.** Sites can recognise you without cookies by measuring how your computer draws a hidden image or plays a hidden sound. Argon gives every site slightly different answers, and new ones every time you restart. Your exact chip, core count and memory get rounded to common values. You won't notice it, but a tracker can't match you across sites anymore.
+- uBlock Origin's own filters (including the yearly sets, badware, privacy, quick fixes and resource abuse)
+- EasyList and EasyPrivacy
+- Peter Lowe's ad server list
 
-**Phishing and malware warnings.** Argon checks addresses against lists of known phishing and malware sites before opening them. The lists are downloaded once a day and the check happens on your computer, so unlike Chrome's Safe Browsing, the sites you visit don't get sent to anyone.
+That covers YouTube ads too, and the lists are refreshed once a week. The blocking itself is done by [Ghostery's adblocker engine](https://github.com/ghostery/adblocker), which supports the uBlock syntax, including cosmetic filters and scriptlets.
 
-**Chrome extensions.** "Add to Chrome" in the Chrome Web Store just works. You can hide or pin extensions in the toolbar.
+There are two levels. **Standard** is the default. **Strict** adds uBlock's cookie-notice and annoyance lists plus Fanboy's Cookie Monster list, so most cookie banners never show up.
 
-**Import.** Bookmarks and extensions from Chrome, Edge, Brave, Opera, Vivaldi, Arc, Firefox and Safari, or from any exported bookmarks file.
+The counter in the toolbar shows how many things were blocked on the current page. Click it to pause the blocker for one site, or to turn off fingerprint protection for one site if something breaks.
 
-**Other things I added because I wanted them:**
-- A home page you can rearrange freely, with your own colours, fonts and background
-- Vertical tabs
-- Split view, two sites side by side
-- Picture-in-picture
-- Boosts, which let you restyle any site or zap elements you don't want to see
-- Light and dark mode, plus forced dark mode for sites that don't have one
-- Trackpad swipe to go back and forward, pinch to zoom
+### Privacy
 
-## Running it
+- No telemetry, analytics, crash reports, accounts or sync. There's no Argon server, so there's nowhere for your data to go.
+- Third-party cookies are blocked by Chromium itself.
+- Plain `http://` pages are upgraded to `https://`. If a site only works over http, Argon notices and remembers it.
+- Every site gets the [Global Privacy Control](https://globalprivacycontrol.org) signal (`Sec-GPC: 1`). In some places, like California and the EU, sites are legally supposed to respect it.
+- WebRTC can't leak your local IP address.
+- Google's Privacy Sandbox ad APIs (Topics, Protected Audience, Attribution Reporting) are switched off.
+- Argon sends a plain Chrome user agent, so you look like millions of other people.
+- On Windows, Chromium would normally download spell-check dictionaries from Google. Argon turns that off.
+- Private windows keep everything in memory and forget it when you close them.
 
-You need Node.js and a Mac with Apple Silicon.
+### Fingerprint protection
 
-```sh
-npm install
-npm start          # run it from source
-npm run dist       # build dist/mac-arm64/Argon.app
-codesign --force --deep -s - dist/mac-arm64/Argon.app
-```
+Sites can recognise you without cookies by measuring tiny details of your computer, like how it draws a hidden image or renders a hidden sound. Argon adds a little noise to those readings (canvas, WebGL, audio):
 
-The app is signed for your own Mac only. On someone else's Mac, macOS will complain the first time. They can right-click it and choose Open, or allow it in System Settings → Privacy & Security.
+- **A different version for every site.** Two sites can't compare notes and work out that you're the same person.
+- **A new version every time you restart Argon.** A site can't recognise you across sessions either.
+
+It also rounds your hardware details (CPU cores, memory, graphics chip) to common values, and covers iframes so a page can't get around it with a fresh frame.
+
+You won't see any of this. Pages look exactly the same.
+
+### Phishing and malware warnings
+
+Before a page opens, Argon checks the address against the [malware-filter](https://gitlab.com/malware-filter) phishing list and the URLhaus malware list. On a match you get a warning page instead of the site, and you can still go on if you're sure.
+
+The lists are downloaded once a day and the check runs on your computer. That's the big difference from Google Safe Browsing, which works by asking Google about the sites you visit.
+
+### Chrome extensions
+
+Open the Chrome Web Store, press "Add to Chrome", and it installs. You can pin extensions to the toolbar or hide them, and Argon shows an extension's permissions before you install it.
+
+Extension updates are manual by default, because checking for updates tells Google which extensions you have. Press "Check for updates" in Settings › Extensions whenever you like, or turn automatic updates on.
+
+### Import
+
+Argon can bring over bookmarks and extensions from Chrome, Edge, Brave, Opera, Vivaldi, Arc, Firefox and Safari, from every profile it finds. That includes the bookmarks Chrome keeps for a signed-in Google account, which it stores in a separate file.
+
+You can also import any bookmarks HTML file, the kind every browser exports.
+
+On a Mac, the system protects other browsers' folders. If it blocks Argon, the import screen says so and opens the right privacy setting for you.
+
+Imported bookmarks go straight onto the bookmarks bar if yours is empty. If it isn't, they go into a clearly named folder at the start of the bar.
+
+### The home page
+
+The new tab page is made of pieces you can add, remove, resize and drag anywhere:
+
+- clock, a greeting that types itself out, and a search box with suggestions
+- most visited sites, bookmarks, your own links, a note
+- weather, a calendar, news headlines, a to-do list and a timer
+- privacy stats (blocked count, data collected about you: zero)
+
+You choose the colours, fonts, corner rounding and background image, or start from a preset. With free layout, the page scales like a slide, so it looks the same at any window size.
+
+### Mini player
+
+When music or a video plays in a tab you're not looking at, a small player appears. It has play/pause, skip, a seek bar and volume. You can drag it to any corner or shrink it to a bubble.
+
+It works with YouTube and most music and video streaming sites, because it uses the same Media Session information your keyboard's media keys use. You can turn off the automatic pop-up, or the player completely, in Settings.
+
+### Looks and the rest
+
+- **Two designs**, Brutal (thick borders, hard shadows, monospace labels) and Paper (softer). Each comes in light and dark. Designs are plain CSS files, see [themes/README.md](themes/README.md) to make your own.
+- **App icon picker** with eight built-in icons, or your own image. On a Mac it changes the Dock and Finder icon. On Windows it changes the taskbar, Start menu and desktop shortcut.
+- **Dark mode for every site.** Sites without their own dark mode can be darkened with Chromium's built-in auto-dark, the same one behind Chrome's experimental flag. Colours, photos and emoji stay as they are.
+- **Boosts** let you restyle any site: dark mode, colours, fonts, your own CSS, or "zap" elements you never want to see again. They're remembered per site.
+- **Tabs** on top or vertical on the side, split view with two sites next to each other, and picture-in-picture.
+- **Search** with Google, DuckDuckGo, Brave Search, Startpage, Mojeek, Ecosia or Bing.
+- **Trackpad gestures** on a Mac: swipe to go back and forward, pinch to zoom.
+- **A short welcome tour** on first launch. It sets up the look and the search engine and offers to import from your old browser.
+
+## What Argon connects to
+
+This is everything Argon contacts by itself. Everything else is a page you opened or an extension you installed.
+
+| What | When |
+|---|---|
+| Filter lists (ublockorigin.github.io, easylist.to, pgl.yoyo.org, plus secure.fanboy.co.nz in strict mode) | first launch, then weekly |
+| Phishing and malware lists (malware-filter.gitlab.io) | first launch, then daily |
+| Update check (registry.npmjs.org) | weekly |
+| Search suggestions (your search engine) | while you type, never in private windows |
+| Bookmark icons (each bookmarked site directly) | once per site |
+| Weather (open-meteo.com) and news (the feed you picked) | only if you add those widgets |
+| Chrome Web Store | only when you install or update an extension |
+
+None of these requests contain anything about you, and none send cookies. Every one of them can be turned off. [PRIVACY.md](PRIVACY.md) has the details, including exactly what each one sends.
+
+## Install
+
+**Windows:** the installer will be on the [Releases page](https://github.com/andreinero/argon/releases) once the first release is published. It's built by GitHub Actions straight from this repository. Until it's code signed, Windows SmartScreen may warn about an unknown publisher. Click "More info", then "Run anyway". There's also a zip version that runs without installing.
+
+**Mac:** there's no download yet, so you build it yourself (see below, it takes a few minutes). The app is signed only for your own Mac. If you copy it to someone else's, they'll have to right-click it and choose Open the first time.
 
 ## Updates
 
-Chromium gets security fixes every week or two, and Argon gets them by moving to a newer Electron. Argon checks once a week (it just asks npm what the newest version is). If there's a newer one, an Update button shows up in the toolbar.
+Chromium gets security fixes every week or two. Argon gets them by moving to a newer Electron, which ships the newer Chromium. Once a week Argon asks npm what the newest Electron version is. That's the whole request.
 
-Pressing it runs `scripts/update.sh`, which grabs the new engine, rebuilds Argon, and starts the new build in a throwaway profile to make sure it works. If anything fails, nothing changes. If it passes, you get a "Restart to update" button, and `scripts/swap.sh` puts it in place and keeps the old version in `backups/`.
+**On a Mac with the source folder at `~/Argon`,** a newer version shows an Update button in the toolbar. Pressing it runs `scripts/update.sh`:
+1. It downloads the new engine and rebuilds Argon.
+2. It starts the new build in a throwaway profile and runs a self-test: the toolbar, loading a page, ad blocking, the phishing lists, fingerprint protection, extensions support and Chrome compatibility.
 
-For now this only works on a Mac that has the source folder, because it builds locally. Publishing ready-made builds for other people is on the list.
+If any step fails, nothing changes. If it passes, you get "Restart to update". Then `scripts/swap.sh` swaps the new app in and keeps the previous one in `backups/`, in case you want to go back.
+
+**On Windows,** Argon tells you a new engine is out, and you install the newer release. Automatic Windows updates aren't built yet.
+
+## Build it yourself
+
+You need [Node.js](https://nodejs.org) 20 or newer.
+
+```sh
+git clone https://github.com/andreinero/argon.git
+cd argon
+npm install
+npm start                # run from source
+```
+
+**Mac app** (Apple Silicon):
+
+```sh
+npm run dist             # makes dist/mac-arm64/Argon.app
+codesign --force --deep -s - dist/mac-arm64/Argon.app
+```
+
+Then drag `Argon.app` into Applications.
+
+**Windows installer.** Run this on Windows, or let GitHub Actions do it with `.github/workflows/release-windows.yml`, which runs on every `v*` tag:
+
+```sh
+npm run dist:win         # makes dist/Argon-Setup-<version>.exe
+```
+
+Building the Windows installer on a Mac also works, but electron-builder's bundled NSIS is Intel-only. On Apple Silicon, point `ELECTRON_BUILDER_NSIS_DIR` at an arm64 build of NSIS.
 
 ## Shortcuts
 
-| | |
+On Windows, use Ctrl instead of ⌘ and Alt instead of ⌥.
+
+| Keys | What it does |
 |---|---|
 | ⌘T, ⌘W, ⌘⇧T | new tab, close tab, reopen closed tab |
 | ⌘N, ⌘⇧N | new window, new private window |
 | ⌘L | address bar |
-| ⌘D | bookmark the page |
-| ⌘⇧B | bookmarks bar |
-| ⌘F, ⌘G | find in page |
-| ⌘1…9, ⌃Tab | switch tabs |
+| ⌘D, ⌘⌥B | bookmark this page, bookmark manager |
+| ⌘⇧B | show or hide the bookmarks bar |
+| ⌘F, ⌘G, ⌘⇧G | find in page, next, previous |
+| ⌘1…9, ⌃Tab, ⌃⇧Tab | switch tabs |
 | ⌘[, ⌘] | back, forward |
-| ⌘+, ⌘−, ⌘0 | zoom |
+| ⌘R, ⌘⇧R | reload, reload without cache |
+| ⌘+, ⌘−, ⌘0 | zoom in, zoom out, actual size |
 | ⌘⌥S | split view |
 | ⌘⌥P | picture-in-picture |
+| ⌘⇧M | mute or unmute the tab |
+| ⌘⇧H | home page |
 | ⌘Y | history |
 | ⌘, | settings |
 
-## Where things are
+## Where your data lives
+
+Bookmarks, history, cookies, settings and extensions stay on your computer:
+
+- **Mac:** `~/Library/Application Support/Argon`
+- **Windows:** `%APPDATA%\Argon`
+
+Delete that folder and Argon starts from scratch. Settings › History & data can also clear things selectively.
+
+## How the code is laid out
+
+It's plain JavaScript with no framework and no build step for the UI. The interesting parts:
 
 ```
-src/       the main process: windows and tabs (main.js), the blocker (shield.js),
-           fingerprint protection, phishing lists (guard.js), privacy settings,
-           importer, updater
-ui/        the browser itself: tabs, toolbar, address bar, panels
-pages/     internal pages like the new tab page, settings and history
-themes/    the designs, plain CSS
-scripts/   update and install scripts
+src/
+  main.js         windows, tabs, menus, the home page widgets, the mini player, IPC
+  shield.js       ad and tracker blocking (filter lists, scriptlets, https upgrade)
+  fingerprint.js  canvas, WebGL, audio and hardware fingerprint protection
+  guard.js        phishing and malware lists, the warning page logic
+  privacy.js      session hardening: headers, permissions, WebRTC, Google sign-in
+  importer.js     reads bookmarks and extensions from other browsers
+  updater.js      the weekly engine check and the Mac update flow
+  store.js        settings, bookmarks and history on disk, with their defaults
+  preload-*.js    small scripts that run inside web pages and the browser UI
+ui/               the browser itself: tab strip, toolbar, address bar, panels, mini player
+pages/            internal pages: new tab, settings, history, welcome tour, warning page
+themes/           the designs, one CSS file each
+scripts/          update.sh (rebuild + self-test) and swap.sh (install + keep a backup)
+build/            installer text shown on Windows
+website/          the project's web page
 ```
 
-## Things it doesn't do (yet)
+## Limits, honestly
 
-- It's Electron, not a real Chromium fork. Building Chromium yourself takes about 100 GB and a day of compiling. Electron gives you the same engine for free, but it lags Chrome's security fixes by a few days.
-- Some extension APIs don't exist in Electron. Most popular extensions work fine. Ones that need sign-in through `chrome.identity` or side panels might not.
-- There's no password manager. Use Bitwarden, 1Password or Proton Pass as an extension.
-- Fingerprint protection covers the big things (canvas, WebGL, audio, hardware), but your screen size, installed fonts and system voices are still visible. Brave handles those inside Chromium itself, which Electron can't do.
-- Google blocks sign-in from Electron browsers. Argon works around that by looking like Chrome on Google's pages. It works, but Google could change that any time.
-- Nothing here makes you anonymous. Sites still see your IP address. Use a VPN or Tor for that.
+- **It's Electron, not a Chromium fork.** Building Chromium yourself takes about 100 GB and a day of compiling. Electron gives you the same engine for free, but its security fixes usually land a few days after Chrome's.
+- **Some extension APIs don't exist in Electron.** Most popular extensions work. Ones that sign in through `chrome.identity` or use side panels may not.
+- **No password manager.** Use Bitwarden, 1Password or Proton Pass as an extension.
+- **Fingerprint protection doesn't cover everything.** It handles the big signals (canvas, WebGL, audio, hardware), but your screen size, installed fonts and system voices are still visible. Brave changes those inside Chromium itself, which Electron can't do.
+- **Google sign-in is a workaround.** Google blocks sign-in from Electron browsers. On Google's sign-in page only, Argon presents itself as Firefox, which Google accepts. There's a second method in Settings in case that stops working. It works today, but Google could change it.
+- **Argon doesn't make you anonymous.** Sites still see your IP address. Use a VPN or Tor for that.
+- **No Linux build yet**, and no Intel Mac build. Both should be possible but haven't been tested.
+
+## Code signing policy
+
+Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+
+- **Builds:** every signed Windows installer is built by GitHub Actions on GitHub-hosted machines, straight from the source code in this repository. Nothing built on a personal computer gets signed.
+- **Team roles:**
+  - Committers and reviewers: [@andreinero](https://github.com/andreinero)
+  - Approvers (each signing request is approved by hand): [@andreinero](https://github.com/andreinero)
+- **Privacy:** Argon has no telemetry and no server of its own. Every connection it makes by itself is listed in the [privacy policy](PRIVACY.md), shown during installation, and can be switched off in Settings.
 
 ## License
 
-MIT, see [LICENSE](LICENSE). Chromium, Electron and the filter lists have their own open source licenses. Chromium's notices ship inside the app.
+MIT, see [LICENSE](LICENSE). Chromium, Electron, the Ghostery adblocker engine and the filter lists have their own open source licenses. Chromium's notices ship inside the app.

@@ -58,16 +58,21 @@ const S = brand.scheme
 const NEWTAB = `${S}://newtab/`
 const EXT_DIR = () => path.join(app.getPath('userData'), 'Extensions')
 const LOCAL_EXT_DIR = () => path.join(app.getPath('userData'), 'LocalExtensions')
+// Your own add-ons in ./personal (in .gitignore, so never in the public code or a release)
+const PERSONAL = path.join(ROOT, 'personal')
+let personal = null
+try { if (fs.existsSync(path.join(PERSONAL, 'main.js'))) personal = require(path.join(PERSONAL, 'main.js')) } catch (e) { console.error('personal add-ons:', e) }
 const isMac = process.platform === 'darwin'
 
 const SEARCH = {
-  google: { name: 'Google', url: 'https://www.google.com/search?q=%s' },
-  duckduckgo: { name: 'DuckDuckGo', url: 'https://duckduckgo.com/?q=%s' },
-  brave: { name: 'Brave Search', url: 'https://search.brave.com/search?q=%s' },
-  startpage: { name: 'Startpage', url: 'https://www.startpage.com/sp/search?query=%s' },
+  // suggest: the engine's own type-ahead service (OpenSearch JSON: [query, [suggestions…]])
+  google: { name: 'Google', url: 'https://www.google.com/search?q=%s', suggest: 'https://suggestqueries.google.com/complete/search?client=firefox&ie=utf-8&oe=utf-8&q=%s' },
+  duckduckgo: { name: 'DuckDuckGo', url: 'https://duckduckgo.com/?q=%s', suggest: 'https://duckduckgo.com/ac/?type=list&q=%s' },
+  brave: { name: 'Brave Search', url: 'https://search.brave.com/search?q=%s', suggest: 'https://search.brave.com/api/suggest?q=%s' },
+  startpage: { name: 'Startpage', url: 'https://www.startpage.com/sp/search?query=%s', suggest: 'https://www.startpage.com/osuggestions?q=%s' },
   mojeek: { name: 'Mojeek', url: 'https://www.mojeek.com/search?q=%s' },
-  ecosia: { name: 'Ecosia', url: 'https://www.ecosia.org/search?q=%s' },
-  bing: { name: 'Bing', url: 'https://www.bing.com/search?q=%s' },
+  ecosia: { name: 'Ecosia', url: 'https://www.ecosia.org/search?q=%s', suggest: 'https://ac.ecosia.org/autocomplete?type=list&q=%s' },
+  bing: { name: 'Bing', url: 'https://www.bing.com/search?q=%s', suggest: 'https://api.bing.com/osjson.aspx?query=%s' },
 }
 const engine = () => SEARCH[settings.data.searchEngine] || SEARCH.google
 const searchUrl = (q) => engine().url.replace('%s', encodeURIComponent(q))
@@ -93,7 +98,7 @@ let browserSession, extensions, shield
 let privateCount = 0
 
 const winOf = (wc) => {
-  for (const w of windows.values()) if (w.win.webContents === wc || w.overlay?.webContents === wc || w.popover?.webContents === wc) return w
+  for (const w of windows.values()) if (w.win.webContents === wc || w.overlay?.webContents === wc || w.popover?.webContents === wc || w.mini?.webContents === wc) return w
   return null
 }
 const focusedW = () => {
@@ -115,7 +120,7 @@ function homeBgFile() {
     : head.toString('latin1', 4, 12).includes('ftyp') ? 'image/avif' : 'image/png'
   return { path: f, mime }
 }
-const WIDGET_TYPES = new Set(['element', 'search', 'clock', 'greeting', 'stats', 'topsites', 'bookmarks', 'links', 'note', 'divider'])
+const WIDGET_TYPES = new Set(['element', 'search', 'clock', 'greeting', 'stats', 'topsites', 'bookmarks', 'links', 'note', 'divider', 'weather', 'calendar', 'news', 'todo', 'timer'])
 function sanitizeHome(cfg) {
   if (!cfg || typeof cfg !== 'object') throw new Error('bad config')
   const json = JSON.stringify(cfg)
@@ -136,6 +141,7 @@ function sanitizeHome(cfg) {
     shadow: st.shadow !== false, scale: num(st.scale, 70, 150, 100), gap: num(st.gap, 0, 120, 36),
     motion: st.motion !== false,
     layout: pick(st.layout, ['stack', 'free'], 'stack'),
+    refW: num(st.refW, 300, 10000, 0), refH: num(st.refH, 200, 8000, 0), // the page size a free layout was arranged on
   }
   const widgets = (Array.isArray(cfg.widgets) ? cfg.widgets : []).slice(0, 40)
     .filter((w) => w && WIDGET_TYPES.has(w.type))
@@ -163,7 +169,9 @@ function serveInternal(ses) {
       return new Response(fs.readFileSync(bg.path), { headers: { 'Content-Type': bg.mime, 'Cache-Control': 'no-store' } })
     }
     if (u.hostname === 'themes' || u.pathname.startsWith('/themes/')) file = path.join(THEMES, path.basename(u.pathname))
+    else if (u.pathname.startsWith('/assets/icons/')) file = path.join(ROOT, 'assets', 'icons', path.basename(u.pathname))
     else if (u.hostname === 'assets' || u.pathname.startsWith('/assets/')) file = path.join(ROOT, 'assets', path.basename(u.pathname))
+    else if (u.pathname.startsWith('/personal/')) file = path.join(PERSONAL, path.basename(u.pathname))
     else {
       const page = u.hostname || 'newtab'
       const rel = u.pathname === '/' ? `${page}.html` : path.basename(u.pathname)
@@ -201,19 +209,23 @@ function createWindow({ isPrivate = false, url, bounds } = {}) {
     trafficLightPosition: { x: 14, y: 12 },
     titleBarOverlay: isMac ? undefined : { color: '#00000000', symbolColor: '#888888', height: 36 },
     webPreferences: { preload: PRELOAD_UI, sandbox: false, contextIsolation: true, spellcheck: false },
+    ...(windowIcon() ? { icon: windowIcon() } : {}),
   })
   let ses = browserSession
   if (isPrivate) {
     ses = session.fromPartition(`${S}-private-${++privateCount}`) // in-memory only
     setupSession(ses, { isPrivate: true })
   }
-  const w = { win, ses, isPrivate, tabs: [], active: null, chromeH: 84, chromeL: 0, overlay: null, overlayRect: null, fullscreenTab: null, ready: false }
+  const w = { win, ses, isPrivate, tabs: [], active: null, chromeH: 84, chromeL: 0, overlay: null, overlayRect: null, fullscreenTab: null, ready: false, settled: false }
   windows.set(win.id, w)
 
   win.loadFile(UI_HTML, { query: { private: isPrivate ? '1' : '0', theme: settings.data.theme } })
   win.webContents.once('did-finish-load', () => {
     w.ready = true
     createTab(w, url || homeUrl())
+    // pages are shown once the toolbar has reported its final height (see 'chrome-height'),
+    // so the first page doesn't visibly shrink and shift a moment after opening
+    setTimeout(() => settle(w), 700)
     if (process.env.ARGON_TEST) win.showInactive() // tests never steal focus
     else win.show()
   })
@@ -226,7 +238,16 @@ function createWindow({ isPrivate = false, url, bounds } = {}) {
   })
   // re-fit the page once the fullscreen animation has finished
   win.on('enter-full-screen', () => { layout(w); pushState(w); setTimeout(() => layout(w), 300) })
-  win.on('leave-full-screen', () => { layout(w); pushState(w); setTimeout(() => layout(w), 300) })
+  win.on('leave-full-screen', () => {
+    // the window left fullscreen some other way (F11, Windows key shortcuts…) while a video was
+    // fullscreen: take the video out too, or the toolbar would stay hidden
+    if (w.fullscreenTab) {
+      const ft = w.fullscreenTab
+      w.fullscreenTab = null; w.htmlFs = false
+      if (!ft.wc.isDestroyed()) ft.wc.executeJavaScript('document.fullscreenElement && document.exitFullscreen()').catch(() => {})
+    }
+    layout(w); pushState(w); setTimeout(() => layout(w), 300)
+  })
   win.on('focus', () => { if (w.active) w.active.wc.focus?.() })
   win.on('closed', () => {
     for (const t of [...w.tabs]) destroyTab(t, { remember: false })
@@ -238,7 +259,111 @@ function createWindow({ isPrivate = false, url, bounds } = {}) {
 
 const homeUrl = () => settings.data.homeUrl || NEWTAB
 
+// ── app icon (Settings › Appearance) ─────────────────────────
+// The Dock icon is swapped straight away; the icon Finder/Launchpad/the Dock show while
+// Argon is closed is set on the app itself (a standard macOS custom icon, like pasting one
+// in Get Info). An update replaces the app, so the choice is re-applied on the next start.
+const APP_ICONS = [['classic', 'Classic'], ['plain', 'Plain'], ['midnight', 'Midnight'], ['paper', 'Paper'], ['signal', 'Signal'], ['mono', 'Mono'], ['ocean', 'Ocean'], ['neon', 'Neon']]
+const CUSTOM_ICON = () => path.join(app.getPath('userData'), 'custom-icon.png')
+const iconFile = (id) => id === 'custom' ? CUSTOM_ICON() : path.join(ROOT, 'assets', 'icons', `${APP_ICONS.some(([k]) => k === id) ? id : 'classic'}.png`)
+const appBundle = () => (app.isPackaged && isMac ? path.resolve(process.execPath, '..', '..', '..') : null)
+function setBundleIcon(file) {
+  const bundle = appBundle()
+  if (!bundle) return
+  // macOS's own API (NSWorkspace setIcon) via JavaScript for Automation; nil removes the custom icon
+  const js = `ObjC.import('AppKit'); $.NSWorkspace.sharedWorkspace.setIconForFileOptions(${file ? `$.NSImage.alloc.initWithContentsOfFile(${JSON.stringify(file)})` : '$()'}, ${JSON.stringify(bundle)}, 0)`
+  require('child_process').execFile('/usr/bin/osascript', ['-l', 'JavaScript', '-e', js], () => {})
+}
+function applyAppIcon({ startup = false } = {}) {
+  if (process.platform === 'win32') return applyWinIcon()
+  if (!isMac) return
+  let id = settings.data.appIcon || 'classic'
+  if (id === 'custom' && !fs.existsSync(CUSTOM_ICON())) id = 'classic'
+  const img = nativeImage.createFromPath(iconFile(id))
+  if (!img.isEmpty()) app.dock?.setIcon(img)
+  const bundle = appBundle()
+  if (!bundle) return
+  const hasCustom = fs.existsSync(path.join(bundle, 'Icon\r'))
+  if (id === 'classic') { if (hasCustom || !startup) setBundleIcon(null) }
+  else if (!startup || !hasCustom) setBundleIcon(iconFile(id))
+}
+
+// Windows has no Dock: the chosen icon goes on Argon's windows (taskbar, Alt+Tab) and on its
+// shortcuts (Desktop, Start menu, pinned to the taskbar), which point at an .ico Argon writes.
+// The installer's shortcuts are recreated by an update, so this runs again on every start.
+function chosenIcon() {
+  let id = settings.data.appIcon || 'classic'
+  if (id === 'custom' && !fs.existsSync(CUSTOM_ICON())) id = 'classic'
+  return id
+}
+function windowIcon() {
+  if (process.platform !== 'win32' || chosenIcon() === 'classic') return null
+  const img = nativeImage.createFromPath(iconFile(chosenIcon()))
+  return img.isEmpty() ? null : img
+}
+function writeIco(img, file) {
+  const sizes = [16, 20, 24, 32, 40, 48, 64, 96, 128, 256]
+  const pngs = sizes.map((n) => img.resize({ width: n, height: n, quality: 'best' }).toPNG())
+  const head = Buffer.alloc(6 + 16 * sizes.length)
+  head.writeUInt16LE(1, 2); head.writeUInt16LE(sizes.length, 4)
+  let off = head.length
+  sizes.forEach((n, i) => {
+    const e = 6 + i * 16
+    head.writeUInt8(n % 256, e); head.writeUInt8(n % 256, e + 1) // 0 means 256
+    head.writeUInt16LE(1, e + 4); head.writeUInt16LE(32, e + 6)
+    head.writeUInt32LE(pngs[i].length, e + 8); head.writeUInt32LE(off, e + 12)
+    off += pngs[i].length
+  })
+  fs.writeFileSync(file, Buffer.concat([head, ...pngs]))
+}
+function argonShortcuts() {
+  const appData = process.env.APPDATA || app.getPath('appData')
+  const dirs = [app.getPath('desktop'), path.join(appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs'),
+    path.join(appData, 'Microsoft', 'Internet Explorer', 'Quick Launch', 'User Pinned', 'TaskBar')]
+  const exe = process.execPath.toLowerCase(), out = []
+  for (const dir of dirs) {
+    let names = []
+    try { names = fs.readdirSync(dir).filter((f) => f.toLowerCase().endsWith('.lnk')) } catch { continue }
+    for (const f of names) {
+      try { const s = shell.readShortcutLink(path.join(dir, f)); if ((s.target || '').toLowerCase() === exe) out.push({ file: path.join(dir, f), icon: s.icon || '' }) } catch {}
+    }
+  }
+  return out
+}
+function applyWinIcon() {
+  const img = windowIcon()
+  for (const w of windows.values()) if (!w.win.isDestroyed()) w.win.setIcon(img || nativeImage.createFromPath(iconFile('classic')))
+  if (!app.isPackaged) return
+  try {
+    const id = chosenIcon()
+    let want = process.execPath
+    if (img) {
+      const dir = path.join(app.getPath('userData'), 'AppIcons')
+      // a new file name for every icon, because Windows caches icons by file name
+      const stamp = id === 'custom' ? '-' + Math.round(fs.statSync(CUSTOM_ICON()).mtimeMs) : ''
+      want = path.join(dir, `argon-${id}${stamp}.ico`)
+      if (!fs.existsSync(want)) {
+        fs.mkdirSync(dir, { recursive: true })
+        for (const f of fs.readdirSync(dir)) if (f.endsWith('.ico')) fs.rmSync(path.join(dir, f), { force: true })
+        writeIco(img, want)
+      }
+    }
+    let changed = false
+    for (const s of argonShortcuts()) {
+      const now = (s.icon || process.execPath).toLowerCase()
+      if (now === want.toLowerCase()) continue
+      if (shell.writeShortcutLink(s.file, 'update', { icon: want, iconIndex: 0 })) changed = true
+    }
+    // ask Explorer to redraw icons it has cached
+    if (changed) require('child_process').execFile(path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'ie4uinit.exe'), ['-show'], () => {})
+  } catch (e) { console.error('app icon:', e) }
+}
+
 function layout(w) {
+  layoutViews(w)
+  placeMini(w)
+}
+function layoutViews(w) {
   if (w.win.isDestroyed()) return
   const [W, H] = w.win.getContentSize()
   const area = { x: w.chromeL, y: w.chromeH, width: Math.max(0, W - w.chromeL), height: Math.max(0, H - w.chromeH) }
@@ -281,9 +406,14 @@ function visibleTabs(w) {
   return s ? [s.a, s.b] : w.active ? [w.active] : []
 }
 // attach exactly the views that should be on screen (1 tab, or both halves of a split)
+function settle(w) {
+  if (w.settled || w.win.isDestroyed()) return
+  w.settled = true
+  showViews(w)
+}
 function showViews(w) {
   if (w.win.isDestroyed()) return
-  const want = new Set(visibleTabs(w))
+  const want = new Set(w.settled ? visibleTabs(w) : [])
   for (const x of w.attached || []) {
     if (!want.has(x) && !x.wc.isDestroyed()) { try { w.win.contentView.removeChildView(x.view) } catch {} }
   }
@@ -291,7 +421,9 @@ function showViews(w) {
   w.attached = want
   if (w.overlay) w.win.contentView.addChildView(w.overlay) // keep floating panels on top
   if (w.popover && w.popoverOpen) w.win.contentView.addChildView(w.popover)
+  if (w.mini && w.miniShown) w.win.contentView.addChildView(w.mini)
   layout(w)
+  if (tabs.size && [...tabs.values()].some((x) => x.media)) miniWake() // switched tabs: maybe show/hide the mini player
 }
 function splitWith(w, first, second) {
   if (!first || !second || first === second) return
@@ -474,15 +606,21 @@ function wireTab(t) {
     const q = new URLSearchParams({ u: t.url, c: 'crash', d: d.reason })
     setTimeout(() => !wc.isDestroyed() && wc.loadURL(`${S}://error/?${q}`), 50)
   })
-  wc.on('audio-state-changed', (e) => { t.audible = e.audible; push() })
+  wc.on('audio-state-changed', (e) => {
+    t.audible = e.audible; push()
+    if (e.audible) { t.media = true; t.mediaPlaying = true; t.mediaAt = Date.now(); miniWake() } // sound = something is playing
+    else if (t.media) miniWake()
+  })
+  wc.on('media-paused', () => { t.mediaPlaying = false; if (t.media) miniWake() })
   // picture-in-picture button appears once a video plays
   wc.on('media-started-playing', () => {
+    t.media = true; t.mediaPlaying = true; t.mediaAt = Date.now() // mini player
+    miniWake()
     if (t.hasVideo) return
     detectVideo(t).then((v) => { if (v) { t.hasVideo = true; push() } })
   })
   // Boosts: re-apply this site's restyle on every page load
   wc.on('did-navigate', () => { t.boostKey = null; applyBoost(t) })
-  wc.on('did-navigate', () => { t.forcedDark = false })
   wc.on('dom-ready', () => { applyBoost(t, { checkDark: true }); if (t.w.tokens) wc.send('argon-gesture-style', t.w.tokens) })
   wc.on('enter-html-full-screen', () => {
     t.w.fullscreenTab = t
@@ -520,12 +658,19 @@ function wireTab(t) {
 
 function selectTab(t) {
   const w = t.w
+  // leaving a tab that's playing music/video → show the mini player (checked directly: sites like
+  // YouTube don't reliably trigger Chromium's "media started" event)
+  const prev = w.active
+  if (prev && prev !== t && !prev.wc.isDestroyed() && /^https?:/.test(prev.url || '')) {
+    Promise.race([prev.wc.executeJavaScript(`[...document.querySelectorAll('video,audio')].some((m) => !m.paused && !m.ended) || (navigator.mediaSession && navigator.mediaSession.playbackState === 'playing')`), new Promise((r) => setTimeout(() => r(false), 800))])
+      .then((playing) => { if (playing || prev.audible) { prev.media = true; prev.mediaPlaying = true; prev.mediaAt = Date.now(); miniWake() } }).catch(() => {})
+  }
   if (w.active && w.active !== t && !w.active.wc.isDestroyed() && w.findOpen) w.active.wc.stopFindInPage('clearSelection')
   w.active = t
   showViews(w)
   w.win.setTitle(t.title || brand.name)
   if (!w.isPrivate) extensions.selectTab(t.wc)
-  if (!t.url || t.url.startsWith(NEWTAB)) w.win.webContents.send('focus-omnibox')
+  if (!t.url || t.url.startsWith(NEWTAB)) w.win.webContents.send('focus-omnibox', { blank: true }) // empty bar, ready to type
   else t.wc.focus()
   pushState(w)
 }
@@ -620,6 +765,7 @@ function snapshot(w) {
     canGoForward: !!nh?.canGoForward(),
     loading: !!a?.loading,
     hasVideo: !!a?.hasVideo,
+    media: settings.data.miniPlayer && miniHasMedia ? { open: !!w.miniShown } : null,
     tabLayout: settings.data.tabLayout,
     vtabWidth: settings.data.vtabWidth,
     vtabCollapsed: settings.data.vtabCollapsed,
@@ -707,6 +853,318 @@ function suggest(text) {
   add('search', `${text.trim()} — ${engine().name}`, searchUrl(text.trim()))
   if (isSearch) out.unshift(out.pop())
   return out.slice(0, 8)
+}
+
+// ─────────────────────────────────────────────────────────────
+//  Home page widgets that use the internet: weather and news
+//  Fetched by Argon itself, without cookies, only when you add the widget.
+// ─────────────────────────────────────────────────────────────
+const widgetCache = new Map()
+const wfetch = (url, accept) => browserSession.fetch(url, {
+  credentials: 'omit', headers: { Accept: accept }, signal: AbortSignal.timeout(12000), bypassCustomProtocolHandlers: true,
+})
+async function cached(key, ttl, fn) {
+  const hit = widgetCache.get(key)
+  if (hit && Date.now() - hit.t < ttl) return hit.v
+  const v = await fn()
+  widgetCache.set(key, { t: Date.now(), v })
+  if (widgetCache.size > 100) widgetCache.delete(widgetCache.keys().next().value)
+  return v
+}
+
+// Weather: Open-Meteo (free, no account, no key). Only the city name you typed is sent,
+// never your location.
+async function weatherFor(place, units) {
+  const name = String(place || '').split(',')[0].trim().slice(0, 80)
+  if (!name) throw new Error('Set your city in Customize.')
+  const f = units === 'f'
+  return cached(`weather|${name.toLowerCase()}|${f}`, 20 * 60e3, async () => {
+    const g = await (await wfetch(`https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(name)}&count=1&language=en&format=json`, 'application/json')).json()
+    const loc = g.results && g.results[0]
+    if (!loc) throw new Error(`Couldn’t find “${name}”.`)
+    const q = `latitude=${loc.latitude}&longitude=${loc.longitude}&timezone=auto&forecast_days=6` +
+      '&current=temperature_2m,apparent_temperature,weather_code,is_day,wind_speed_10m' +
+      '&daily=weather_code,temperature_2m_max,temperature_2m_min' + (f ? '&temperature_unit=fahrenheit&wind_speed_unit=mph' : '')
+    const d = await (await wfetch(`https://api.open-meteo.com/v1/forecast?${q}`, 'application/json')).json()
+    if (!d.current) throw new Error('No weather data right now.')
+    return {
+      place: loc.name, country: loc.country_code || '', units: f ? 'f' : 'c',
+      current: { temp: d.current.temperature_2m, feels: d.current.apparent_temperature, code: d.current.weather_code, day: !!d.current.is_day, wind: d.current.wind_speed_10m },
+      daily: (d.daily?.time || []).map((date, i) => ({ date, code: d.daily.weather_code[i], max: d.daily.temperature_2m_max[i], min: d.daily.temperature_2m_min[i] })),
+    }
+  })
+}
+
+// News: plain RSS/Atom feeds, straight from the news site.
+const FEEDS = {
+  tagesschau: ['Tagesschau', 'https://www.tagesschau.de/index~rss2.xml'],
+  spiegel: ['Spiegel', 'https://www.spiegel.de/schlagzeilen/index.rss'],
+  heise: ['heise online', 'https://www.heise.de/rss/heise-atom.xml'],
+  bbc: ['BBC News', 'https://feeds.bbci.co.uk/news/rss.xml'],
+  verge: ['The Verge', 'https://www.theverge.com/rss/index.xml'],
+  ars: ['Ars Technica', 'https://feeds.arstechnica.com/arstechnica/index'],
+  hn: ['Hacker News', 'https://hnrss.org/frontpage'],
+}
+const decodeXml = (s) => String(s || '').replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').replace(/<[^>]+>/g, '')
+  .replace(/&#x([0-9a-f]+);/gi, (m, h) => String.fromCodePoint(parseInt(h, 16))).replace(/&#(\d+);/g, (m, n) => String.fromCodePoint(+n))
+  .replace(/&quot;/g, '"').replace(/&apos;|&#39;/g, "'").replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').trim()
+async function newsFor(feed, custom) {
+  let name, url
+  if (feed === 'custom') {
+    url = String(custom || '').trim()
+    if (!/^https?:\/\//i.test(url)) url = url ? 'https://' + url : ''
+    if (!url) throw new Error('Paste the address of an RSS feed in Customize.')
+  } else [name, url] = FEEDS[feed] || FEEDS.tagesschau
+  return cached(`news|${url}`, 15 * 60e3, async () => {
+    const res = await wfetch(url, 'application/rss+xml, application/atom+xml, application/xml, text/xml')
+    if (!res.ok) throw new Error(`The feed answered ${res.status}.`)
+    const xml = (await res.text()).slice(0, 3_000_000)
+    const tag = (block, names) => { for (const n of names) { const m = block.match(new RegExp(`<${n}(?:\\s[^>]*)?>([\\s\\S]*?)</${n}>`, 'i')); if (m) return decodeXml(m[1]) } return '' }
+    const items = []
+    for (const m of xml.matchAll(/<(item|entry)(?:\s[^>]*)?>([\s\S]*?)<\/\1>/gi)) {
+      const b = m[2]
+      let link = tag(b, ['link'])
+      if (!link) { const l = b.match(/<link[^>]*href="([^"]+)"[^>]*\/?>/i); link = l ? decodeXml(l[1]) : '' }
+      const title = tag(b, ['title'])
+      if (!title || !/^https?:\/\//i.test(link)) continue
+      const when = Date.parse(tag(b, ['pubDate', 'published', 'updated', 'dc:date'])) || null
+      items.push({ title: title.slice(0, 300), url: link.slice(0, 2000), time: when })
+      if (items.length >= 30) break
+    }
+    if (!items.length) throw new Error('That address isn’t a news feed Argon can read.')
+    return { source: name || decodeXml((xml.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1]).slice(0, 60) || new URL(url).hostname, items }
+  })
+}
+
+// What's playing in your tabs (YouTube, SoundCloud, Spotify web…) and simple controls for it.
+const MEDIA_JS = {
+  info: `(() => { const m = [...document.querySelectorAll('video,audio')]; const md = navigator.mediaSession && navigator.mediaSession.metadata;
+    return { playing: m.some((x) => !x.paused && !x.ended), has: m.length > 0, title: md ? md.title : '', artist: md ? md.artist : '' } })()`,
+  toggle: `(() => { const m = [...document.querySelectorAll('video,audio')]; const on = m.filter((x) => !x.paused);
+    if (on.length) on.forEach((x) => x.pause()); else (m.find((x) => x.currentTime > 0) || m[0])?.play(); return true })()`,
+  next: `(() => { const b = document.querySelector('.ytp-next-button, ytmusic-player-bar .next-button, [data-testid="control-button-skip-forward"], .skipControl__next, button[aria-label="Next"], button[title="Next"]');
+    if (b) { b.click(); return true } const v = document.querySelector('video,audio'); if (v && isFinite(v.duration)) v.currentTime = Math.min(v.duration, v.currentTime + 10); return !!v })()`,
+  prev: `(() => { const b = document.querySelector('ytmusic-player-bar .previous-button, [data-testid="control-button-skip-back"], .skipControl__previous, button[aria-label="Previous"], button[title="Previous"]');
+    if (b) { b.click(); return true } const v = document.querySelector('video,audio'); if (v) v.currentTime = Math.max(0, v.currentTime - 10); return !!v })()`,
+}
+
+// ─────────────────────────────────────────────────────────────
+//  Mini player: pops up bottom-left when music/video plays in a tab you're not looking at
+// ─────────────────────────────────────────────────────────────
+const MINI_HTML = path.join(ROOT, 'ui', 'mini.html')
+const MINI_W = 372, MINI_H = 118 // includes room for the card's shadow
+const MINI_INFO = `(() => {
+  const A = window[Symbol.for('argon.media')]
+  const m = [...new Set([...document.querySelectorAll('video,audio'), ...(A && A.els ? A.els() : [])])]
+  const p = m.find((x) => !x.paused && !x.ended) || m.find((x) => x.currentTime > 0) || m[0]
+  const md = navigator.mediaSession && navigator.mediaSession.metadata
+  const state = navigator.mediaSession ? navigator.mediaSession.playbackState : 'none'
+  const yt = document.getElementById('movie_player')
+  const vol = yt && yt.getVolume ? (yt.isMuted && yt.isMuted() ? 0 : yt.getVolume() / 100) : p ? (p.muted ? 0 : p.volume) : 1
+  const ps = A && A.pos()
+  let art = ''
+  if (md && md.artwork && md.artwork.length) {
+    const best = [...md.artwork].sort((a, b) => (parseInt(b.sizes) || 0) - (parseInt(a.sizes) || 0))[0]
+    try { art = new URL(best.src, location.href).href } catch {}
+  }
+  // YouTube doesn't always give a cover (e.g. live streams): use the video's thumbnail
+  if (!art && /(^|\.)youtube\.com$/.test(location.hostname)) { const v = new URLSearchParams(location.search).get('v'); if (v) art = 'https://i.ytimg.com/vi/' + v + '/hqdefault.jpg' }
+  const el = p && isFinite(p.duration) && p.duration > 0
+  return { has: m.length > 0 || !!md || state === 'playing', playing: (!!p && !p.paused && !p.ended) || state === 'playing', paused: state === 'paused',
+    title: md ? md.title : '', artist: md ? md.artist : '', art,
+    t: el ? p.currentTime : ps ? ps.t : 0, d: el ? p.duration : ps ? ps.d : 0, vol, canVol: m.length > 0 || !!(yt && yt.setVolume) }
+})()`
+const artCache = new Map()
+async function artData(url) {
+  if (!url || !/^https?:/.test(url)) return ''
+  const hit = artCache.get(url)
+  if (hit && (hit.v || Date.now() - hit.t < 60e3)) return hit.v // failures are retried after a minute
+  let out = ''
+  try { // fetched by Argon without cookies, then shown as a picture – the player itself never goes online
+    const r = await browserSession.fetch(url, { credentials: 'omit', signal: AbortSignal.timeout(6000), bypassCustomProtocolHandlers: true })
+    const type = (r.headers.get('content-type') || '').split(';')[0]
+    const buf = Buffer.from(await r.arrayBuffer())
+    if (r.ok && /^image\//.test(type) && buf.length > 200 && buf.length < 3e6) out = `data:${type};base64,${buf.toString('base64')}`
+  } catch {}
+  // YouTube: live streams keep their thumbnail under another name, and some sizes may not exist
+  const yt = !out && url.match(/^https:\/\/i\.ytimg\.com\/vi\/([\w-]{6,20})\//)
+  if (yt && !/_live\.jpg|mqdefault\.jpg/.test(url)) {
+    for (const alt of [`https://i.ytimg.com/vi/${yt[1]}/hqdefault_live.jpg`, `https://i.ytimg.com/vi/${yt[1]}/mqdefault.jpg`]) {
+      out = await artData(alt)
+      if (out) break
+    }
+  }
+  artCache.set(url, { v: out, t: Date.now() })
+  if (artCache.size > 30) artCache.delete(artCache.keys().next().value)
+  return out
+}
+let miniTimer = null, miniBusy = false
+function miniWake() { if (!settings.data.miniPlayer) return; if (!miniTimer) miniTimer = setInterval(miniTick, 700); setTimeout(miniTick, 60) }
+async function miniTick() {
+  if (miniBusy) return
+  miniBusy = true
+  try {
+    const cands = settings.data.miniPlayer ? [...tabs.values()].filter((t) => t.media && !t.wc.isDestroyed()) : [] // switched off: nothing to show
+    if (!cands.length) { clearInterval(miniTimer); miniTimer = null; for (const w of windows.values()) { w.miniManual = false; miniHide(w) } miniMediaFlag(false); return }
+    // the tab that's playing (most recently started), else the most recently paused one
+    cands.sort((a, b) => (b.mediaPlaying - a.mediaPlaying) || (b.mediaAt || 0) - (a.mediaAt || 0))
+    const t = cands[0]
+    let info = null
+    try { info = await Promise.race([t.wc.executeJavaScript(MINI_INFO), new Promise((r) => setTimeout(() => r(null), 600))]) } catch {}
+    if (info && !info.paused && t.audible) info.playing = true // sound is coming out → playing (Web Audio players)
+    if (info && t.audible) info.has = true
+    if (!info || !info.has) { t.media = false; for (const w of windows.values()) miniHide(w); miniMediaFlag(false); return }
+    miniMediaFlag(true)
+    if (info.playing) t.mediaIdleSince = 0
+    else if (!t.mediaIdleSince) t.mediaIdleSince = Date.now()
+    const stale = !info.playing && Date.now() - t.mediaIdleSince > 10 * 60e3 // paused for 10 minutes: go away
+    const title = info.title || (t.title || '').replace(/ [-–|] YouTube( Music)?$/, '') || displayUrl(t.url)
+    const data = {
+      tab: t.id, title, artist: info.artist || hostOf(t.url).replace(/^www\./, ''), playing: info.playing,
+      t: info.t, d: info.d, art: await artData(info.art), site: hostOf(t.url).replace(/^www\./, ''),
+      vol: info.vol, canVol: info.canVol,
+    }
+    data.collapsed = !!settings.data.miniCollapsed
+    const mp = settings.data.miniPos || { fx: 0, fy: 1 }
+    data.fx = mp.fx; data.fy = mp.fy // lets the player animate between card and bubble without a jump
+    const key = t.id + '|' + title
+    for (const w of windows.values()) {
+      const onScreen = w === t.w && visibleTabs(w).includes(t)
+      const allowed = !t.w.isPrivate || t.w === w // private music stays in its own window
+      const auto = settings.data.miniAuto !== false && !onScreen && w.miniDismissed !== key
+      const manual = w.miniManual // opened with the ♪ button: stays until you close it
+      if (stale || !allowed || w.fullscreenTab || !w.settled || !(auto || manual)) miniHide(w)
+      else miniShow(w, data)
+    }
+  } finally { miniBusy = false }
+}
+function miniShow(w, data) {
+  if (w.win.isDestroyed()) return
+  if (!w.mini) {
+    w.mini = new WebContentsView({ webPreferences: { preload: PRELOAD_UI, sandbox: false, contextIsolation: true } })
+    w.mini.setBackgroundColor('#00000000')
+    w.mini.webContents.loadFile(MINI_HTML, { query: { theme: settings.data.theme } })
+    w.miniReady = new Promise((r) => w.mini.webContents.once('did-finish-load', r))
+  }
+  if (!w.miniShown) { w.miniShown = true; w.win.contentView.addChildView(w.mini); placeMini(w); pushState(w) }
+  w.miniKey = data.tab + '|' + data.title
+  w.miniReady.then(() => w.mini && !w.mini.webContents.isDestroyed() && w.mini.webContents.send('mini', data))
+}
+// is anything playing (for the ♪ toolbar button)?
+let miniHasMedia = false
+function miniMediaFlag(on) { if (miniHasMedia !== on) { miniHasMedia = on; pushAll() } }
+// ♪ toolbar button: open / close the player by hand
+function miniToggle(w) {
+  if (w.miniShown) { w.miniManual = false; w.miniDismissed = w.miniKey; miniHide(w) }
+  else { w.miniManual = true; w.miniDismissed = null; miniWake() }
+}
+function miniHide(w) {
+  if (!w.mini || !w.miniShown || w.win.isDestroyed()) return
+  w.miniShown = false
+  pushState(w)
+  w.mini.webContents.send('mini', null) // let it slide away, then detach
+  setTimeout(() => { if (!w.miniShown && !w.win.isDestroyed() && w.mini) try { w.win.contentView.removeChildView(w.mini) } catch {} }, 260)
+}
+const MINI_SMALL = 80 // the minimised bubble (with room for its shadow)
+const miniSize = () => (settings.data.miniCollapsed ? { w: MINI_SMALL, h: MINI_SMALL } : { w: MINI_W, h: MINI_H })
+function miniArea(w) {
+  const [W, H] = w.win.getContentSize(), z = miniSize()
+  return { x: w.chromeL, y: w.chromeH, fw: Math.max(0, W - w.chromeL - z.w), fh: Math.max(0, H - w.chromeH - z.h), z }
+}
+function placeMini(w) {
+  if (!w.mini || !w.miniShown || w.win.isDestroyed()) return
+  const a = miniArea(w), p = settings.data.miniPos || { fx: 0, fy: 1 } // where it sits in the free space (0..1), default bottom-left
+  w.miniBox = { x: Math.round(a.x + a.fw * p.fx), y: Math.round(a.y + a.fh * p.fy), width: a.z.w, height: a.z.h }
+  w.mini.setBounds(w.miniBox)
+}
+function moveMini(w, dx, dy) {
+  if (!w.miniBox) return
+  const a = miniArea(w)
+  const x = Math.max(a.x, Math.min(a.x + a.fw, w.miniBox.x + dx)), y = Math.max(a.y, Math.min(a.y + a.fh, w.miniBox.y + dy))
+  w.miniBox = { ...w.miniBox, x, y }
+  w.mini.setBounds(w.miniBox)
+}
+function dropMini(w) {
+  if (!w.miniBox) return
+  const a = miniArea(w), SNAP = 28
+  let fx = a.fw ? (w.miniBox.x - a.x) / a.fw : 0, fy = a.fh ? (w.miniBox.y - a.y) / a.fh : 1
+  if (fx * a.fw < SNAP) fx = 0; if ((1 - fx) * a.fw < SNAP) fx = 1 // snap to the edges
+  if (fy * a.fh < SNAP) fy = 0; if ((1 - fy) * a.fh < SNAP) fy = 1
+  settings.data.miniPos = { fx: +fx.toFixed(4), fy: +fy.toFixed(4) }
+  settings.save()
+  for (const x of windows.values()) placeMini(x)
+  miniTick()
+}
+const MS = `window[Symbol.for('argon.media')]`
+const MINI_JS = {
+  toggle: `(() => { const A = ${MS}; const s = navigator.mediaSession && navigator.mediaSession.playbackState
+    const m = [...new Set([...document.querySelectorAll('video,audio'), ...(A && A.els ? A.els() : [])])], on = m.filter((x) => !x.paused && !x.ended)
+    const playing = on.length > 0 || s === 'playing'
+    if (A && A.act(playing ? 'pause' : 'play')) return true
+    if (on.length) { on.forEach((x) => x.pause()); return true }
+    const p = m.find((x) => x.currentTime > 0) || m[0]; if (p) { p.play(); return true }
+    return false })()`,
+  next: `(() => { const A = ${MS}; if (A && A.act('nexttrack')) return true; return ${MEDIA_JS.next} })()`,
+  prev: `(() => { const A = ${MS}; if (A && A.act('previoustrack')) return true
+    const b = document.querySelector('ytmusic-player-bar .previous-button, [data-testid="control-button-skip-back"], .skipControl__previous, button[aria-label="Previous"], button[title="Previous"]');
+    if (b) { b.click(); return true } const v = document.querySelector('video,audio'); if (v) v.currentTime = 0; return !!v })()`,
+  volume: (v) => `(() => { const A = ${MS}; const k = ${Math.max(0, Math.min(1, +v || 0))}
+    const m = [...new Set([...document.querySelectorAll('video,audio'), ...(A && A.els ? A.els() : [])])]
+    const yt = document.getElementById('movie_player')
+    if (yt && yt.setVolume) { yt.setVolume(Math.round(k * 100)); if (k > 0 && yt.unMute) yt.unMute(); if (k === 0 && yt.mute) yt.mute() } // keeps YouTube's own slider in sync
+    else m.forEach((e) => { e.volume = k; e.muted = k === 0 })
+    return m.length > 0 })()`,
+  seek: (f) => `(() => { const A = ${MS}; const k = ${Math.max(0, Math.min(1, +f || 0))}
+    const m = [...new Set([...document.querySelectorAll('video,audio'), ...(A && A.els ? A.els() : [])])]; const p = m.find((x) => !x.paused) || m.find((x) => x.currentTime > 0) || m[0]
+    if (p && isFinite(p.duration) && p.duration > 0) { p.currentTime = k * p.duration; return true }
+    const ps = A && A.pos(); if (ps && A.act('seekto', { seekTime: k * ps.d, fastSeek: false })) return true
+    return false })()`,
+}
+function miniCommand(w, action, tabId, arg) {
+  const t = tabs.get(+tabId)
+  if (action === 'close') { w.miniDismissed = w.miniKey; w.miniManual = false; miniHide(w); return }
+  if (action === 'move') { moveMini(w, +arg?.[0] || 0, +arg?.[1] || 0); return }
+  if (action === 'drop') { dropMini(w); return }
+  if (action === 'collapse' || action === 'expand') {
+    settings.data.miniCollapsed = action === 'collapse'; settings.save()
+    for (const x of windows.values()) placeMini(x)
+    miniTick()
+    return
+  }
+  if (!t || t.wc.isDestroyed()) return
+  if (action === 'show') { if (t.w !== w) t.w.win.focus(); selectTab(t); miniWake(); return }
+  const js = action === 'seek' ? MINI_JS.seek(arg) : action === 'volume' ? MINI_JS.volume(arg) : MINI_JS[action]
+  if (!js) return
+  // refresh right after the click (and once more when sites update a moment later), so the player feels instant
+  t.wc.executeJavaScript(js, true).catch(() => {}).finally(() => { if (action !== 'volume') { setTimeout(miniTick, 60); setTimeout(miniTick, 450) } })
+}
+
+// Search suggestions from the search engine, like Chrome. Only what you type into the
+// address bar is sent, without cookies (so it can't be tied to your account), never from
+// private windows, and never for things that look like web addresses.
+const suggestCache = new Map()
+async function remoteSuggest(text, w) {
+  const q = (text || '').trim()
+  const e = engine()
+  if (!settings.data.searchSuggestions || !e.suggest || w?.isPrivate) return []
+  if (!q || q.length > 120 || resolveInput(text) !== searchUrl(q)) return []
+  const key = settings.data.searchEngine + '\n' + q.toLowerCase()
+  if (suggestCache.has(key)) return suggestCache.get(key)
+  let list = []
+  try {
+    const res = await browserSession.fetch(e.suggest.replace('%s', encodeURIComponent(q)), {
+      credentials: 'omit', headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(2500), bypassCustomProtocolHandlers: true,
+    })
+    const data = res.ok ? await res.json() : null
+    if (Array.isArray(data) && Array.isArray(data[1])) list = data[1]
+    else if (Array.isArray(data)) list = data.map((d) => d && d.phrase) // DuckDuckGo's other format
+  } catch {}
+  const lower = q.toLowerCase()
+  const out = [...new Set(list.filter((s) => typeof s === 'string' && s.trim() && s.trim().toLowerCase() !== lower).map((s) => s.trim()))]
+    .slice(0, 6).map((s) => ({ type: 'suggest', title: s, url: searchUrl(s) }))
+  suggestCache.set(key, out)
+  if (suggestCache.size > 200) suggestCache.delete(suggestCache.keys().next().value)
+  return out
 }
 
 function showOverlay(w, payload) {
@@ -1374,13 +1832,10 @@ function boostCss(b) {
   if (!b || !b.on) return ''
   let css = ''
   const f = []
-  if (b.dark) f.push('invert(0.9) hue-rotate(180deg)')
   if (b.hue) f.push(`hue-rotate(${b.hue}deg)`)
   if (b.sat != null && b.sat !== 100) f.push(`saturate(${b.sat}%)`)
   if (b.bright != null && b.bright !== 100) f.push(`brightness(${b.bright}%)`)
-  if (f.length) css += `html { filter: ${f.join(' ')} !important; ${b.dark ? 'background-color: #fff !important;' : ''} }\n`
-  // keep photos and videos natural in dark mode
-  if (b.dark) css += `img, video, picture, canvas, iframe, svg image, [style*="background-image"] { filter: invert(1) hue-rotate(180deg) !important; }\n`
+  if (f.length) css += `html { filter: ${f.join(' ')} !important; }\n`
   const fam = b.font === 'custom' ? (b.customFont ? `"${cssSafe(b.customFont)}", sans-serif` : '') : BOOST_FONTS[b.font]
   if (fam) {
     css += `body, body *:not(code):not(pre):not(pre *):not(code *):not(kbd):not(samp):not(i):not(.fa):not([class*="icon" i]):not([class*="material" i]):not([class*="symbol" i]):not([class^="fa-"]):not([class*=" fa-"]) { font-family: ${fam} !important; }\n`
@@ -1389,10 +1844,24 @@ function boostCss(b) {
   if (b.css) css += b.css + '\n'
   return css
 }
-// "Force dark": same filter trick as Boost → Dark mode, applied to light pages only
-const FORCE_DARK_CSS = `html { filter: invert(0.9) hue-rotate(180deg) !important; background-color: #fff !important; }
-img, video, picture, canvas, iframe, svg image, [style*="background-image"] { filter: invert(1) hue-rotate(180deg) !important; }
-`
+// Dark pages (Boost → Dark mode, and "Force dark" for light pages) use Chromium's own auto-dark,
+// the one behind Chrome's "Auto Dark Mode for Web Contents" flag. It darkens backgrounds and text but
+// keeps colours, photos, videos and emoji right, which an invert filter can't. Switched per tab.
+function setAutoDark(t, on) {
+  if (t.wc.isDestroyed() || !!t.autoDark === on) return
+  const dbg = t.wc.debugger
+  try {
+    if (on) {
+      if (!dbg.isAttached()) dbg.attach('1.3')
+      if (!t.dbgHooked) { t.dbgHooked = true; dbg.on('detach', () => { t.autoDark = false }) }
+      t.autoDark = true
+      dbg.sendCommand('Emulation.setAutoDarkModeOverride', { enabled: true }).catch(() => { t.autoDark = false })
+    } else {
+      t.autoDark = false
+      if (dbg.isAttached()) dbg.detach() // detaching drops the override
+    }
+  } catch { t.autoDark = false }
+}
 const PAGE_IS_LIGHT = `(() => {
   const lum = (c) => { const m = (c || '').match(/[\\d.]+/g); if (!m) return null; const [r, g, b, a = 1] = m.map(Number); if (a === 0) return null; return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 }
   const b = document.body ? lum(getComputedStyle(document.body).backgroundColor) : null
@@ -1403,12 +1872,17 @@ async function applyBoost(t, { checkDark = false } = {}) {
   if (!t || t.wc.isDestroyed()) return
   const url = t.wc.getURL()
   const host = hostOf(url)
-  let css = t.w.isPrivate ? '' : boostCss(settings.data.boosts[host])
-  if (!css && checkDark && settings.data.forceDark && nativeTheme.shouldUseDarkColors && /^https?:/.test(url)) {
-    if (t.forcedDark) css = FORCE_DARK_CSS // keep it while re-applying (the filter doesn't change computed colours)
-    else if (await t.wc.executeJavaScript(PAGE_IS_LIGHT).catch(() => false)) css = FORCE_DARK_CSS
-  }
-  t.forcedDark = css === FORCE_DARK_CSS
+  const b = t.w.isPrivate ? null : settings.data.boosts[host]
+  const css = boostCss(b)
+  let dark = !!(b && b.on && b.dark)
+  if (!dark && settings.data.forceDark && nativeTheme.shouldUseDarkColors && /^https?:/.test(url)) {
+    // decided once the page has loaded (auto-dark doesn't change computed colours, so the check
+    // stays right); until then the last page's choice is kept, so a light page doesn't flash white
+    if (checkDark) t.forcedDark = await t.wc.executeJavaScript(PAGE_IS_LIGHT).catch(() => false)
+    dark = !!t.forcedDark
+  } else t.forcedDark = false
+  if (t.wc.isDestroyed()) return
+  setAutoDark(t, dark)
   if (t.boostKey) { try { await t.wc.removeInsertedCSS(t.boostKey) } catch {} t.boostKey = null }
   if (css) { try { t.boostKey = await t.wc.insertCSS(css, { cssOrigin: 'user' }) } catch {} }
 }
@@ -1580,23 +2054,28 @@ async function installFromStore(input) {
 // ─────────────────────────────────────────────────────────────
 let lastScan = []
 
-function mergeBookmarks(label, { bar, other }) {
+// Returns { count, folder }: folder is set when the import went into its own folder
+function mergeBookmarks(title, { bar, other }) {
   const bm = bookmarks.data
   const conv = (arr) => arr.filter(Boolean).map(store.reId)
   const n = importer.count(bar) + importer.count(other)
-  if (!n) return 0
+  if (!n) return { count: 0, folder: null }
+  let folder = null
   if (!bm.bar.children.length && !bm.other.children.length) {
     bm.bar.children.push(...conv(bar))
     bm.other.children.push(...conv(other))
   } else {
+    // you already have bookmarks: keep the imported ones together in a folder at the START of
+    // the bar, so it's never hidden in the "»" overflow of a full bar
     const kids = conv(bar)
     if (other.length) kids.push(store.reId({ type: 'folder', title: 'Other bookmarks', children: other }))
-    bm.bar.children.push({ id: store.newId(), type: 'folder', title: `Imported from ${label}`, children: kids })
+    folder = title
+    bm.bar.children.unshift({ id: store.newId(), type: 'folder', title, children: kids })
   }
   bookmarks.save()
   pushAll()
   ensureBookmarkIcons()
-  return n
+  return { count: n, folder }
 }
 
 function copyDir(src, dst) {
@@ -1637,7 +2116,7 @@ async function runImport(key, opts) {
   if (!src) throw new Error('Rescan first.')
   const label = src.browser + (src.profile && !/^Default/.test(src.profile) ? ` (${src.profile})` : '')
   const report = { bookmarks: 0, extensions: [] }
-  if (opts.bookmarks) report.bookmarks = mergeBookmarks(label, importer.loadBookmarks(src._src))
+  if (opts.bookmarks) { const m = mergeBookmarks(`Imported from ${label}`, importer.loadBookmarks(src._src)); report.bookmarks = m.count; report.folder = m.folder }
   for (const id of opts.extensions || []) {
     const ext = src.extensions.find((e) => (e.id || e.firefoxId) === id)
     if (ext) report.extensions.push(await importExtension(ext))
@@ -1662,6 +2141,7 @@ function broadcastTheme() {
     w.win.webContents.send('theme', theme)
     w.overlay?.webContents.send('theme', theme)
     w.popover?.webContents.send('theme', theme)
+    w.mini?.webContents.send('theme', theme)
     for (const t of w.tabs) if (t.url.startsWith(`${S}://`)) t.wc.send('theme', theme)
   }
 }
@@ -1675,7 +2155,15 @@ function setupUiIpc() {
     if (!w) return
     const t = a != null ? tabs.get(a) : null
     switch (cmd) {
-      case 'chrome-height': w.chromeH = Math.round(a); w.chromeL = Math.round(b || 0); layout(w); break
+      case 'mini': miniCommand(w, a, b, c); break
+      case 'mini-toggle': miniToggle(w); break
+      case 'chrome-height':
+        // the toolbar is hidden during video fullscreen; keep its real height for when it comes back
+        if (w.fullscreenTab && !a) break
+        w.chromeH = Math.round(a); w.chromeL = Math.round(b || 0); layout(w)
+        // first reports arrive while the bookmarks bar etc. are still appearing: wait until it's stable
+        if (!w.settled) { clearTimeout(w.settleT); w.settleT = setTimeout(() => settle(w), 150) }
+        break
       case 'vtab-width': settings.data.vtabWidth = Math.max(150, Math.min(480, Math.round(a))); settings.save(); break
       case 'vtab-collapse': settings.data.vtabCollapsed = !settings.data.vtabCollapsed; settings.save(); pushAll(); break
       case 'tab-layout': setTabLayout(a); break
@@ -1757,6 +2245,7 @@ function setupUiIpc() {
     }
   })
   ipcMain.handle('ui-suggest', (e, text) => suggest(text))
+  ipcMain.handle('ui-suggest-remote', (e, text) => remoteSuggest(text, winOf(e.sender)))
   // trackpad swipe from a tab's preload
   ipcMain.on('tab-gesture', (e, dir) => {
     const t = tabs.get(e.sender.id)
@@ -1774,8 +2263,8 @@ function setupPageIpc() {
   const SETTABLE = new Set(Object.keys(settings.defaults).filter((k) => !['allowlist', 'migrations', 'boosts', 'hiddenExtensions', 'fpExceptions', 'updateCheckedAt'].includes(k)))
   const handlers = {
     info: () => ({
-      brand, version: app.getVersion(), chrome: process.versions.chrome, electron: process.versions.electron,
-      dataDir: app.getPath('userData'), search: Object.entries(SEARCH).map(([id, s]) => ({ id, name: s.name })),
+      brand, version: app.getVersion(), chrome: process.versions.chrome, electron: process.versions.electron, platform: process.platform,
+      dataDir: app.getPath('userData'), search: Object.entries(SEARCH).map(([id, s]) => ({ id, name: s.name })), personal: !!personal,
     }),
     'settings.get': () => settings.data,
     'google.reset': async () => {
@@ -1810,10 +2299,12 @@ function setupPageIpc() {
       settings.data[key] = value
       settings.flush()
       if (key === 'theme') broadcastTheme()
-      if (key === 'adblockLevel') await shield.loadEngine()
+      if (key === 'adblockLevel' || (key === 'adblock' && value && !shield.engine)) await shield.loadEngine()
+      if (key === 'safeBrowsing' && value && !guard.count()) await guard.load().catch(() => {})
       if (key === 'showBookmarksBar' || key === 'tabLayout') appMenu()
       if (key === 'colorScheme') setColorScheme(value)
       if (key === 'forceDark') setForceDark(value)
+      if (key === 'miniPlayer' || key === 'miniAuto') value ? miniWake() : miniTick()
       if (key === 'bookmarkIcons' && value) ensureBookmarkIcons()
       pushAll()
       return settings.data
@@ -1830,6 +2321,28 @@ function setupPageIpc() {
     'allowlist.remove': (host) => { settings.data.allowlist = settings.data.allowlist.filter((h) => h !== host); settings.save(); pushAll() },
     'siteperms.clear': () => { settings.data.sitePerms = {}; settings.save() },
     themes: () => listThemes(),
+    'appicon.list': () => {
+      const list = APP_ICONS.map(([id, name]) => ({ id, name }))
+      if (fs.existsSync(CUSTOM_ICON())) list.push({ id: 'custom', name: 'Your own' })
+      return list.map((x) => ({ ...x, src: nativeImage.createFromPath(iconFile(x.id)).resize({ width: 128, height: 128, quality: 'best' }).toDataURL(), on: (settings.data.appIcon || 'classic') === x.id }))
+    },
+    'appicon.set': (id) => {
+      if (id !== 'custom' && !APP_ICONS.some(([k]) => k === id)) throw new Error('unknown icon')
+      settings.data.appIcon = id; settings.save(); applyAppIcon()
+      return true
+    },
+    'appicon.custom': async () => {
+      const { filePaths } = await dialog.showOpenDialog({ properties: ['openFile'], filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'heic', 'icns', 'ico', 'bmp', 'webp', 'tiff'] }] })
+      if (!filePaths?.[0]) return false
+      let img = nativeImage.createFromPath(filePaths[0])
+      if (img.isEmpty()) throw new Error('That file isn’t an image Argon can read.')
+      const { width, height } = img.getSize()
+      const side = Math.min(width, height) // centre square
+      img = img.crop({ x: Math.floor((width - side) / 2), y: Math.floor((height - side) / 2), width: side, height: side }).resize({ width: 1024, height: 1024, quality: 'best' })
+      fs.writeFileSync(CUSTOM_ICON(), img.toPNG())
+      settings.data.appIcon = 'custom'; settings.save(); applyAppIcon()
+      return true
+    },
     stats: () => ({ blockedTotal: settings.data.blockedTotal || 0, rules: shield.ruleCount(), guard: guard.count(), guardUpdated: guard.updated }),
     'adblock.refresh': async () => { await shield.loadEngine({ forceRefresh: true }); return shield.ruleCount() },
 
@@ -1867,7 +2380,9 @@ function setupPageIpc() {
       const { filePaths } = await dialog.showOpenDialog({ properties: ['openFile'], filters: [{ name: 'Bookmarks HTML', extensions: ['html', 'htm'] }] })
       if (!filePaths?.[0]) return null
       const parsed = importer.parseBookmarksHtml(fs.readFileSync(filePaths[0], 'utf8'))
-      return mergeBookmarks(path.basename(filePaths[0]), parsed)
+      const r = mergeBookmarks('Imported bookmarks', parsed)
+      if (!r.count) throw new Error('No bookmarks found in that file. In Chrome or Edge open the bookmark manager, click ⋮ › Export bookmarks, and pick the file it saves.')
+      return r
     },
     'import.scan': () => {
       lastScan = importer.scan()
@@ -1909,7 +2424,16 @@ function setupPageIpc() {
       return out
     },
     navigate: (text) => { const w = focusedW(); w?.active && loadIn(w.active, resolveInput(text)) },
+    // the home page's search box uses the same suggestions as the address bar
+    'onboarding.done': () => { settings.data.onboarded = true; settings.save(); return true },
+    'suggest.local': (text) => suggest(String(text || '')),
+    'weather.get': (place, units) => weatherFor(place, units),
+    'news.get': (feed, custom) => newsFor(String(feed || ''), custom),
+    'news.feeds': () => Object.entries(FEEDS).map(([id, [name]]) => ({ id, name })),
+    'suggest.remote': function (text) { return remoteSuggest(String(text || ''), tabs.get(this.sender.id)?.w) },
   }
+
+  if (personal) { Object.assign(handlers, personal.handlers({ wfetch, cached })); for (const t of personal.widgets || []) WIDGET_TYPES.add(t) }
 
   ipcMain.handle('page', async (e, cmd, ...args) => {
     const f = e.senderFrame
@@ -1941,7 +2465,8 @@ app.whenReady().then(async () => {
   browserSession = session.fromPartition(`persist:${S}`)
   shield = new Shield(settings)
   shield.guard = guard
-  const guardReady = guard.load().catch((e) => console.error('guard lists:', e.message))
+  // lists are only downloaded while their protection is switched on
+  const guardReady = settings.data.safeBrowsing ? guard.load().catch((e) => console.error('guard lists:', e.message)) : Promise.resolve()
   updater.on('change', () => pushAll())
   if (!process.env.ARGON_TEST) updater.auto()
   shield.on('blocked', (wcId) => { const t = tabs.get(wcId); if (t && t.w.active === t) pushState(t.w, 250) })
@@ -1952,14 +2477,17 @@ app.whenReady().then(async () => {
   setupPageIpc()
   appMenu()
   nativeTheme.themeSource = settings.data.colorScheme || 'system'
+  if (!process.env.ARGON_TEST) applyAppIcon({ startup: true })
   nativeTheme.on('updated', () => { broadcastTheme(); reapplyAllPages() })
 
-  const engineReady = shield.loadEngine().catch((e) => console.error('adblock lists:', e.message))
+  const engineReady = settings.data.adblock ? shield.loadEngine().catch((e) => console.error('adblock lists:', e.message)) : Promise.resolve()
   await setupExtensions()
   // don't open pages before the blocker is armed (max 4s on the very first run)
   await Promise.race([Promise.all([engineReady, guardReady]), new Promise((r) => setTimeout(r, 4000))])
 
-  createWindow({ url: pendingUrls.shift() })
+  // the very first start opens the welcome tour (unless Argon was opened to show a link)
+  const firstRun = !settings.data.onboarded && !pendingUrls.length && !process.env.ARGON_TEST
+  createWindow({ url: firstRun ? `${S}://welcome/` : pendingUrls.shift() })
   setTimeout(ensureBookmarkIcons, 3000)
   pendingUrls.forEach((u) => openUrl(null, u))
   pendingUrls.length = 0

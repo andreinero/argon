@@ -20,6 +20,7 @@ window.ICONS = (() => {
     sound: s('<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 8.5a5 5 0 0 1 0 7"/>', 'width="13" height="13"'),
     muted: s('<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M17 9l5 6M22 9l-5 6"/>', 'width="13" height="13"'),
     puzzle: s('<path d="M10 3h4v3a2 2 0 1 0 4 0V5h3v6h-2a2 2 0 1 0 0 4h2v6h-6v-2a2 2 0 1 0-4 0v2H5v-6h2a2 2 0 1 0 0-4H5V5h5z"/>'),
+    note: s('<path d="M9 18V5l11-2v13"/><circle cx="6.5" cy="18" r="2.5" fill="currentColor"/><circle cx="17.5" cy="16" r="2.5" fill="currentColor"/>'),
     pip: s('<rect x="2.5" y="4.5" width="19" height="15"/><rect x="11.5" y="11.5" width="8" height="6" fill="currentColor" stroke="none"/>'),
     bolt: s('<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>', 'width="15" height="15"'),
     boltOn: s('<path fill="currentColor" d="M13 2L4 14h7l-1 8 9-12h-7z"/>', 'width="15" height="15"'),

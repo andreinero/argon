@@ -57,7 +57,15 @@
     .kv dt { color: var(--muted); }
     .kv dd { margin: 0; font-family: var(--font-mono); word-break: break-all; }
     .policy li { margin: 6px 0; }
-    .toast { position: fixed; bottom: 20px; right: 20px; background: var(--fg); color: var(--bg); padding: 12px 16px; font: var(--label-font); text-transform: uppercase; letter-spacing: .05em; z-index: 9; }
+    .icon-grid { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+    .icon-pick { display: grid; justify-items: center; gap: 6px; width: 92px; padding: 10px 6px 8px; background: transparent; border: var(--border) solid transparent; text-transform: none; letter-spacing: 0; font: 500 12px var(--font); color: var(--fg); cursor: pointer; transition: transform var(--dur) var(--ease), border-color var(--dur); }
+    .icon-pick img { width: 64px; height: 64px; }
+    .icon-pick:hover { transform: translateY(-2px); }
+    .icon-pick.on { border-color: var(--accent); box-shadow: var(--focus-shadow); }
+    .icon-pick.add i { width: 64px; height: 64px; display: grid; place-items: center; border: var(--border) dashed var(--line); font: 300 30px/1 var(--font); font-style: normal; color: var(--muted); }
+    .opt.disabled { opacity: .42; }
+    .opt.disabled .toggle { pointer-events: none; }
+    .toast { position: fixed; bottom: 20px; right: 20px; max-width: min(460px, calc(100vw - 40px)); background: var(--fg); color: var(--bg); padding: 12px 16px; font: var(--label-font); line-height: 1.45; text-transform: uppercase; letter-spacing: .05em; z-index: 9; }
     @media (max-width: 760px) { body { grid-template-columns: 1fr; } nav { display: none; } main { padding: 24px 18px; } }
   </style>
 </head>
@@ -84,9 +92,10 @@
 
     <section id="search">
       <h2>Search</h2>
-      <p class="lead">Used by the address bar. Nothing is sent while you type — suggestions come only from your own bookmarks and history.</p>
+      <p class="lead">Used by the address bar. Suggestions come from your bookmarks and history, plus your search engine’s suggestions if you leave that on below.</p>
       <div class="opt"><div class="txt"><b>Search engine</b><span>Google is the default. Startpage shows Google results without tracking you; DuckDuckGo and Brave are other private options.</span></div><select id="engine"></select></div>
       <div class="opt"><div class="txt"><b>Home page</b><span>Leave empty for the built-in new-tab page.</span></div><input type="url" id="home" placeholder="https://…" style="width:280px"></div>
+      <div id="opt-search"></div>
     </section>
 
     <section id="shield">
@@ -154,7 +163,8 @@
           <li>History, bookmarks, cookies and settings stay on this computer, in the folder below.</li>
           <li>The only automatic downloads are static lists: ad-block filters (from GitHub, weekly) and phishing &amp; malware lists (from malware-filter, daily). Nothing about you is sent, and the sites you visit are checked on this computer.</li>
           <li>Once a week Argon asks the npm registry which engine version is newest (switch this off under Security updates).</li>
-          <li>Address-bar suggestions are local. Websites see a plain Chrome user agent and a Global Privacy Control signal.</li>
+          <li>Home page widgets fetch only when you add them: weather from Open-Meteo (just the city name you typed) and headlines from the news site you picked. No cookies are sent.</li>
+          <li>Search suggestions: while you type, the address bar asks your search engine for suggestions (no cookies, never in private windows). You can turn this off under Search. Websites see a plain Chrome user agent and a Global Privacy Control signal.</li>
           <li>Extensions you install are third-party code. Their own policies apply.</li>
         </ul>
       </div>

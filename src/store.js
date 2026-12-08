@@ -39,6 +39,7 @@ const newId = () => (uid++).toString(36)
 const settings = new JsonStore('settings', {
   theme: 'brutal',
   searchEngine: 'google',
+  searchSuggestions: true, // ask the search engine for suggestions while typing (no cookies, never in private windows)
   adblock: true,
   adblockLevel: 'standard', // 'standard' | 'strict' (strict = + cookie banners & annoyances)
   allowlist: [], // hostnames where blocking is paused
@@ -58,6 +59,12 @@ const settings = new JsonStore('settings', {
   googleSigninFix: true, // Google sign-in compatibility (Google blocks Electron-based browsers)
   googleSigninMethod: 'chrome', // 'chrome' = act like real Chrome (window.chrome), 'electron' = honest Electron UA on Google's sign-in
   bookmarkIcons: true,
+  onboarded: false, // the welcome tour has been shown
+  miniPlayer: true, // pop up a small player when music plays in another tab
+  miniAuto: true, // false = only open it with the ♪ toolbar button
+  miniPos: { fx: 0, fy: 1 }, // mini player spot within the page (0..1 each way), default bottom-left
+  miniCollapsed: false,
+  appIcon: 'classic', // app icon in the Dock & Finder: classic | plain | midnight | paper | signal | mono | ocean | neon | custom
   extensionAutoUpdate: false,
   fingerprintShield: true, // vary canvas/WebGL/audio readings per site, round hardware details
   fpExceptions: [], // sites where fingerprint protection is turned off

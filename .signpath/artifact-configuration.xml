@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  SignPath artifact configuration for the Windows installer.
+  Paste this into the SignPath project (Artifact configurations → New).
+  The GitHub workflow uploads the installer as Argon-Setup.exe inside the
+  artifact zip, so that's the path signed here.
+-->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <zip-file>
+    <pe-file path="Argon-Setup.exe" product-name="Argon">
+      <authenticode-sign/>
+    </pe-file>
+  </zip-file>
+</artifact-configuration>

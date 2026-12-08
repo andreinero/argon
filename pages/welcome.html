@@ -1,0 +1,119 @@
+<!doctype html>
+<html style="visibility:hidden">
+<head>
+  <meta charset="utf-8">
+  <title>Welcome to Argon</title>
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'">
+  <link rel="stylesheet" href="pages.css">
+  <link rel="stylesheet" id="theme" href="/themes/brutal.css">
+  <link rel="stylesheet" href="welcome.css">
+</head>
+<body>
+  <canvas id="fx" aria-hidden="true"></canvas>
+  <button id="skip" class="link">Skip tour</button>
+
+  <main id="deck">
+    <!-- 1 · welcome -->
+    <section class="slide" data-name="welcome">
+      <div class="copy">
+        <h1>Welcome to <em>Argon.</em></h1>
+        <p>A browser that doesn't talk about you. No account, no telemetry, nothing sent home. Let's take a minute to set it up.</p>
+      </div>
+      <div class="visual">
+        <div class="tile big" id="tile"><div class="tile-top"><span>18</span><span>39.948</span></div><b>Ar</b><small>Argon</small><i class="glow"></i></div>
+      </div>
+    </section>
+
+    <!-- 2 · blocking -->
+    <section class="slide" data-name="shield">
+      <div class="copy">
+        <span class="eyebrow">Shield</span>
+        <h1>Ads and trackers are gone <em>before they load.</em></h1>
+        <p>The same lists uBlock Origin uses are built in, YouTube included. The counter in the toolbar shows what was stopped on the page you're on. Click it to pause the shield for one site.</p>
+      </div>
+      <div class="visual">
+        <div class="mock">
+          <div class="mock-bar"><i></i><i></i><i></i><span class="url">news.example</span><span class="chip" id="count">■ 0</span></div>
+          <div class="mock-page">
+            <div class="ln w80 dark"></div><div class="ln w50 dark"></div>
+            <div class="ad" data-ad>AD · TRACKER</div>
+            <div class="ln"></div><div class="ln w90"></div>
+            <div class="ad" data-ad>AD · TRACKER</div>
+            <div class="ln w70"></div><div class="ln"></div>
+            <div class="ad short" data-ad>AD · TRACKER</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3 · protection -->
+    <section class="slide" data-name="protect">
+      <div class="copy">
+        <span class="eyebrow">Protection</span>
+        <h1>Scams stopped. <em>Your fingerprint scrambled.</em></h1>
+        <p>Known phishing and malware sites get a warning page instead, and the check happens on your Mac. And every website sees a slightly different version of your browser, so trackers can't match you up from site to site.</p>
+      </div>
+      <div class="visual stack">
+        <div class="warn" id="warn"><span class="tag">⚠ Phishing site</span><b>This site may try to steal your password</b><code>paypa1-account-verify.com</code></div>
+        <div class="ids" id="ids">
+          <div><small>shop.example</small><code>4F2A-91C3</code></div>
+          <div><small>news.example</small><code>4F2A-91C3</code></div>
+          <div><small>bank.example</small><code>4F2A-91C3</code></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4 · make it yours -->
+    <section class="slide" data-name="look">
+      <div class="copy">
+        <span class="eyebrow">Make it yours</span>
+        <h1>Pick a look. <em>You can change it any time.</em></h1>
+        <p>It changes straight away, all over Argon. Later you can rearrange the home page, add widgets and restyle any website, too.</p>
+      </div>
+      <div class="visual">
+        <div class="choices">
+          <div class="choice"><span class="label">Design</span><div class="seg" id="c-theme"></div></div>
+          <div class="choice"><span class="label">Light or dark</span><div class="seg" id="c-scheme"></div></div>
+          <div class="choice"><span class="label">Tabs</span><div class="seg" id="c-tabs"></div></div>
+          <div class="choice"><span class="label">Search engine</span><div class="seg wrap" id="c-search"></div></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5 · import -->
+    <section class="slide" data-name="import">
+      <div class="copy">
+        <span class="eyebrow">Bring your stuff</span>
+        <h1>Your bookmarks and extensions, <em>moved in one click.</em></h1>
+        <p>Argon looked for other browsers on this computer. Pick one to bring over its bookmarks and Chrome extensions. Nothing leaves your computer.</p>
+      </div>
+      <div class="visual">
+        <div class="sources" id="sources"><p class="muted">Looking for browsers…</p></div>
+      </div>
+    </section>
+
+    <!-- 6 · done -->
+    <section class="slide" data-name="done">
+      <div class="copy">
+        <span class="eyebrow">All set</span>
+        <h1>You're ready. <em>Enjoy the quiet.</em></h1>
+        <p>A few shortcuts worth knowing. Everything else lives in the menu at the top right.</p>
+        <div class="keys" id="keys"></div>
+        <button class="primary go" id="finish">Start browsing</button>
+      </div>
+      <div class="visual">
+        <div class="tile big final"><div class="tile-top"><span>18</span><span>39.948</span></div><b>Ar</b><small>Ready</small><i class="glow"></i></div>
+      </div>
+    </section>
+  </main>
+
+  <nav id="nav">
+    <button id="back" aria-label="Back">←</button>
+    <div id="dots" role="tablist"></div>
+    <button id="next" class="primary">Next →</button>
+  </nav>
+
+  <script src="common.js"></script>
+  <script src="welcome.js"></script>
+</body>
+</html>
