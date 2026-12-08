@@ -1,12 +1,12 @@
 # Argon
 
-Argon is the browser I wanted and couldn't find: Chrome's engine, an ad blocker that's just there, and nothing phoning home. It's named after element 18, the noble gas that doesn't react with anything. That felt right for a browser that's supposed to leave you alone.
+Argon is a free, open source web browser for macOS and Windows, focused on privacy and security.
 
-Under the hood it's Chromium (through Electron), so websites work the way they do in Chrome, and so do Chrome extensions. On top of that sits a small, opinionated browser: a built-in blocker, fingerprint protection, local phishing warnings, a home page you can build yourself, and no account, telemetry or server of any kind.
-
-It's free, it's MIT licensed, and it will stay that way.
-
-**Status:** version 0.1.0, early but usable every day. It runs on macOS (Apple Silicon) and Windows 10/11 (x64). It's been used mostly on a Mac so far, and Windows is newer, so expect a few rough edges there.
+- **Engine:** Chromium, through Electron. Websites and Chrome extensions work the same as in Chrome.
+- **Built in:** an ad and tracker blocker, fingerprint protection, phishing and malware warnings that are checked on your computer, and a customizable home page.
+- **Not included:** no account, no telemetry, no crash reports, no sync, and no Argon server.
+- **License:** MIT, free of charge.
+- **Version:** 0.1.0. Runs on macOS (Apple Silicon) and Windows 10/11 (x64). Windows support is newer and less tested.
 
 ## Contents
 
