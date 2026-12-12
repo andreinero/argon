@@ -3,7 +3,7 @@
 // ─────────────────────────────────────────────────────────────
 const {
   app, BrowserWindow, WebContentsView, session, ipcMain, Menu, dialog, shell,
-  protocol, clipboard, nativeTheme, net, nativeImage,
+  protocol, clipboard, nativeTheme, net, nativeImage, screen,
 } = require('electron')
 const path = require('path')
 const fs = require('fs')
@@ -33,7 +33,8 @@ protocol.registerSchemesAsPrivileged([
 ])
 
 const store = require('./store')
-const { settings, bookmarks, history } = store
+const { settings, bookmarks, history, tabSession, homeStore } = store
+const { cleanEntries, readSession } = require('./tabsession')
 // Third-party cookies: blocked natively by Chromium (zero per-request cost,
 // also covers cookies set from JavaScript). Changing it needs a restart.
 if (settings.data.blockThirdPartyCookies) app.commandLine.appendSwitch('test-third-party-cookie-phaseout')
@@ -103,16 +104,17 @@ const winOf = (wc) => {
 }
 const focusedW = () => {
   const bw = BrowserWindow.getFocusedWindow()
-  return (bw && windows.get(bw.id)) || [...windows.values()].pop()
+  return (bw && windows.get(bw.id)) || realWindows().pop()
 }
+const realWindows = () => [...windows.values()].filter((w) => !w.spare) // without the one kept ready for a torn-off tab
+const byFocus = () => realWindows().sort((a, b) => (b.focusAt || 0) - (a.focusAt || 0)) // last used first
 
 // ─────────────────────────────────────────────────────────────
 //  sessions
 // ─────────────────────────────────────────────────────────────
 // ── home page customisation ────────────────────────────────
-const HOME_BG = () => path.join(app.getPath('userData'), 'home-background')
-function homeBgFile() {
-  const f = HOME_BG()
+function homeBgFile(key) {
+  const f = homes.pictureFile(key)
   if (!fs.existsSync(f)) return null
   const head = fs.readFileSync(f).subarray(0, 16)
   const mime = head[0] === 0x89 ? 'image/png' : head[0] === 0xff ? 'image/jpeg'
@@ -127,11 +129,14 @@ function sanitizeHome(cfg) {
   if (json.length > 200_000) throw new Error('config too large')
   const color = (c) => (typeof c === 'string' && /^#[0-9a-f]{3,8}$/i.test(c) ? c : '')
   const st = cfg.style || {}
+  const art = typeof st.art === 'string' && /^[a-z]+$/.test(st.art) && fs.existsSync(path.join(ROOT, 'assets', 'home', st.art + '.jpg')) ? st.art : ''
+  const bgFile = typeof st.bgFile === 'string' && /^[a-z0-9]{1,12}$/.test(st.bgFile) ? st.bgFile : ''
   const num = (v, lo, hi, d) => (typeof v === 'number' && v >= lo && v <= hi ? v : d)
   const pick = (v, opts, d) => (opts.includes(v) ? v : d)
   const style = {
     bg: color(st.bg), fg: color(st.fg), accent: color(st.accent), card: color(st.card),
-    image: !!st.image && !!homeBgFile(), imageDim: num(st.imageDim, 0, 90, 25), imageBlur: num(st.imageBlur, 0, 40, 0),
+    art, bgFile, // a wallpaper that comes with Argon, or your own picture
+    image: !!st.image && (!!art || !!homeBgFile(bgFile)), imageDim: num(st.imageDim, 0, 90, 25), imageBlur: num(st.imageBlur, 0, 40, 0),
     font: pick(st.font, ['theme', 'sans', 'helvetica', 'mono', 'rounded', 'serif', 'condensed', 'futura', 'avenir', 'gill', 'optima',
       'didot', 'baskerville', 'georgia', 'typewriter', 'courier', 'copperplate', 'chalkboard', 'marker', 'impact', 'custom'], 'theme'),
     customFont: typeof st.customFont === 'string' ? st.customFont.replace(/[^\w \-.]/g, '').slice(0, 60) : '',
@@ -156,20 +161,23 @@ function sanitizeHome(cfg) {
       out.id = String(w.id || Math.random().toString(36).slice(2)).slice(0, 40)
       return out
     })
-  return { widgets, style }
+  // which ready-made design this page started from (marks it in Customize)
+  return { widgets, style, ...(typeof cfg.design === 'string' && /^[a-z]{1,20}$/.test(cfg.design) ? { design: cfg.design } : {}) }
 }
+const homes = require('./homepages')({ store: homeStore, settings, sanitize: sanitizeHome, dir: app.getPath('userData') })
 
 function serveInternal(ses) {
   ses.protocol.handle(S, async (req) => {
     const u = new URL(req.url)
     let file
     if (u.pathname === '/user-bg') {
-      const bg = homeBgFile()
+      const bg = homeBgFile(u.searchParams.get('f'))
       if (!bg) return new Response('', { status: 404 })
       return new Response(fs.readFileSync(bg.path), { headers: { 'Content-Type': bg.mime, 'Cache-Control': 'no-store' } })
     }
     if (u.hostname === 'themes' || u.pathname.startsWith('/themes/')) file = path.join(THEMES, path.basename(u.pathname))
     else if (u.pathname.startsWith('/assets/icons/')) file = path.join(ROOT, 'assets', 'icons', path.basename(u.pathname))
+    else if (u.pathname.startsWith('/assets/home/')) file = path.join(ROOT, 'assets', 'home', path.basename(u.pathname))
     else if (u.hostname === 'assets' || u.pathname.startsWith('/assets/')) file = path.join(ROOT, 'assets', path.basename(u.pathname))
     else if (u.pathname.startsWith('/personal/')) file = path.join(PERSONAL, path.basename(u.pathname))
     else {
@@ -196,7 +204,9 @@ function setupSession(ses, { isPrivate }) {
 // ─────────────────────────────────────────────────────────────
 //  windows
 // ─────────────────────────────────────────────────────────────
-function createWindow({ isPrivate = false, url, bounds } = {}) {
+// adopt/from: take over a live tab from another window · restore: a saved window from last time
+function createWindow({ isPrivate = false, url, bounds, adopt, from, restore, spare = false, onReady } = {}) {
+  if (from) isPrivate = from.isPrivate
   const dark = nativeTheme.shouldUseDarkColors
   const win = new BrowserWindow({
     width: bounds?.width || 1320, height: bounds?.height || 860,
@@ -212,24 +222,30 @@ function createWindow({ isPrivate = false, url, bounds } = {}) {
     ...(windowIcon() ? { icon: windowIcon() } : {}),
   })
   let ses = browserSession
-  if (isPrivate) {
+  if (from) ses = from.ses // a tab can't change its session, so a torn-off private tab shares its window's
+  else if (isPrivate) {
     ses = session.fromPartition(`${S}-private-${++privateCount}`) // in-memory only
     setupSession(ses, { isPrivate: true })
   }
-  const w = { win, ses, isPrivate, tabs: [], active: null, chromeH: 84, chromeL: 0, overlay: null, overlayRect: null, fullscreenTab: null, ready: false, settled: false }
+  const w = { win, ses, isPrivate, tabs: [], active: null, chromeH: 84, chromeL: 0, overlay: null, overlayRect: null, fullscreenTab: null, ready: false, settled: false, restore, spare, focusAt: 0 }
   windows.set(win.id, w)
 
   win.loadFile(UI_HTML, { query: { private: isPrivate ? '1' : '0', theme: settings.data.theme } })
   win.webContents.once('did-finish-load', () => {
     w.ready = true
-    createTab(w, url || homeUrl())
+    if (spare) { pushState(w, 0); w.onLoaded?.(); return }
+    if (adopt) return adoptTab(w, adopt, from, onReady)
+    if (restore) { restoreTabs(w, restore); w.restore = null } else createTab(w, url || homeUrl())
+    if (restore?.maximized) win.maximize()
     // pages are shown once the toolbar has reported its final height (see 'chrome-height'),
     // so the first page doesn't visibly shrink and shift a moment after opening
     setTimeout(() => settle(w), 700)
     if (process.env.ARGON_TEST) win.showInactive() // tests never steal focus
     else win.show()
+    onReady?.(w)
   })
-  win.on('resize', () => { layout(w); hidePopover(w) })
+  win.on('resize', () => { layout(w); hidePopover(w); saveSession() })
+  win.on('move', () => saveSession())
   // three-finger swipe (when macOS is set to "swipe with three fingers")
   win.on('swipe', (e, dir) => {
     const nh = w.active?.wc.navigationHistory
@@ -248,11 +264,22 @@ function createWindow({ isPrivate = false, url, bounds } = {}) {
     }
     layout(w); pushState(w); setTimeout(() => layout(w), 300)
   })
-  win.on('focus', () => { if (w.active) w.active.wc.focus?.() })
+  win.on('focus', () => { w.focusAt = Date.now(); if (w.active) w.active.wc.focus?.() })
+  win.on('close', () => {
+    if (isPrivate) return
+    const last = !realWindows().some((x) => x !== w && !x.isPrivate)
+    if (!last) return
+    // closing the last window keeps its tabs for next time; closing the last tab leaves nothing to keep
+    if (w.tabs.length || w.restore) writeSession()
+    else if (!sessionHeld()) { tabSession.last = ''; tabSession.reset() }
+  })
   win.on('closed', () => {
     for (const t of [...w.tabs]) destroyTab(t, { remember: false })
     windows.delete(win.id)
-    if (isPrivate) { ses.clearStorageData().catch(() => {}); ses.clearCache().catch(() => {}) }
+    if (!isPrivate) saveSession()
+    if (spareW === w) spareW = null
+    else if (spareW && (!realWindows().length || spareW.isPrivate)) spareW.win.destroy()
+    if (isPrivate && ![...windows.values()].some((x) => x.ses === ses)) { ses.clearStorageData().catch(() => {}); ses.clearCache().catch(() => {}) }
   })
   return w
 }
@@ -417,7 +444,7 @@ function showViews(w) {
   for (const x of w.attached || []) {
     if (!want.has(x) && !x.wc.isDestroyed()) { try { w.win.contentView.removeChildView(x.view) } catch {} }
   }
-  for (const x of want) w.win.contentView.addChildView(x.view)
+  for (const x of want) { wakeTab(x); w.win.contentView.addChildView(x.view) }
   w.attached = want
   if (w.overlay) w.win.contentView.addChildView(w.overlay) // keep floating panels on top
   if (w.popover && w.popoverOpen) w.win.contentView.addChildView(w.popover)
@@ -463,7 +490,8 @@ function splitMenu(w) {
 // ─────────────────────────────────────────────────────────────
 //  tabs
 // ─────────────────────────────────────────────────────────────
-function createTab(w, url, { active = true, index, webContents, webPreferences, opener } = {}) {
+let addingTab = false
+function createTab(w, url, { active = true, index, webContents, webPreferences, opener, sleep } = {}) {
   const view = new WebContentsView({
     ...(webContents ? { webContents } : {}),
     webPreferences: {
@@ -480,6 +508,11 @@ function createTab(w, url, { active = true, index, webContents, webPreferences, 
   view.setBackgroundColor('#ffffffff')
   const wc = view.webContents
   const t = { id: wc.id, view, wc, w, title: 'New tab', url: url || '', favicon: null, loading: !!url, audible: false, muted: false }
+  if (sleep) { // brought back from last time: looks normal in the tab strip, loads when you open it
+    const e = sleep.entries[sleep.index]
+    Object.assign(t, { sleep, url: e.url, title: e.url.startsWith(NEWTAB) ? 'New tab' : e.title || e.url })
+    if (sleep.muted) wc.setAudioMuted(true)
+  }
   tabs.set(t.id, t)
 
   let at = index
@@ -493,11 +526,283 @@ function createTab(w, url, { active = true, index, webContents, webPreferences, 
 
   wireTab(t)
   if (process.env.ARGON_TEST) wc.setAudioMuted(true) // automated tests stay silent
-  if (!w.isPrivate) extensions.addTab(wc, w.win)
+  if (!w.isPrivate) {
+    // the extensions library treats every new tab as the active one; a tab opened in the background isn't
+    addingTab = true
+    try { extensions.addTab(wc, w.win) } finally { addingTab = false }
+    if (!active && w.active) extensions.selectTab(w.active.wc)
+  }
   if (url) loadIn(t, url)
   if (active || !w.active) selectTab(t)
   else pushState(w)
   return t
+}
+
+// put a live tab into a window that was just made for it
+function adoptTab(w, t, from, onReady) {
+  if (!tabs.has(t.id)) { w.win.destroy(); onReady?.(null); return } // the page closed itself meanwhile
+  // Same toolbar as the window it came from, so the page can go straight to its place. The new
+  // toolbar's own reports only count once it has settled (the bookmarks bar appears a bit later).
+  w.chromeH = from.chromeH; w.chromeL = from.chromeL; w.settled = true
+  w.holdInsets = true
+  setTimeout(() => {
+    w.holdInsets = false
+    if (w.lateInsets && !w.win.isDestroyed()) { [w.chromeH, w.chromeL] = w.lateInsets; layout(w) }
+  }, 500)
+  moveTab(t, w, 0, { focus: false })
+  w.win.showInactive() // keeps the mouse drag going; the window is focused when the tab is dropped
+  w.win.moveTop()
+  w.focusAt = Date.now()
+  onReady?.(w)
+}
+
+// ── moving a live tab to another window ────────────────────────
+// The page itself moves (nothing reloads: videos keep playing, forms stay filled in).
+function moveTab(t, to, index = to.tabs.length, { focus = true } = {}) {
+  const from = t.w
+  if (from === to || from.ses !== to.ses || t.wc.isDestroyed() || from.fullscreenTab === t) return false
+  hideOverlay(from); hidePopover(from)
+  if (from.findOpen && from.active === t) { from.findOpen = false; t.wc.stopFindInPage('clearSelection'); from.win.webContents.send('find-close') }
+  const i = from.tabs.indexOf(t), split = splitOf(t)
+  const partner = split ? (split.a === t ? split.b : split.a) : null
+  if (split) from.splits = from.splits.filter((s) => s !== split)
+  from.attached?.delete(t)
+  from.tabs.splice(i, 1)
+  try { from.win.contentView.removeChildView(t.view) } catch {}
+
+  t.w = to
+  t.openerId = undefined
+  to.tabs.splice(Math.max(0, Math.min(index, to.tabs.length)), 0, t)
+  if (!to.isPrivate) extMoveTab(t, from, to, i)
+
+  if (from.active === t) {
+    from.active = null
+    const next = partner || from.tabs[Math.min(i, from.tabs.length - 1)]
+    if (next) selectTab(next, { focus: false })
+  } else if (split) showViews(from)
+  selectTab(t, { focus })
+  if (from.tabs.length) pushState(from)
+  else from.win.close() // its only tab left
+  return true
+}
+// tell extensions too (the library has no "move" of its own; it would see a closed tab otherwise)
+function extMoveTab(t, from, to, oldPosition) {
+  const { store: st, router } = extensions.ctx || {}
+  if (!st?.tabToWindow) return
+  try {
+    if (st.windowToActiveTab.get(from.win) === t.wc) st.windowToActiveTab.delete(from.win)
+    st.tabToWindow.set(t.wc, to.win)
+    st.addWindow(to.win)
+    if (!from.tabs.length) st.windows.delete(from.win)
+    st.tabDetailsCache.delete(t.id)
+    st.windowDetailsCache.delete(from.win.id); st.windowDetailsCache.delete(to.win.id)
+    router.broadcastEvent('tabs.onDetached', t.id, { oldWindowId: from.win.id, oldPosition })
+    router.broadcastEvent('tabs.onAttached', t.id, { newWindowId: to.win.id, newPosition: to.tabs.indexOf(t) })
+  } catch (e) { console.error('extension tab move:', e) }
+}
+
+// ── dragging a tab out of the strip ────────────────────────────
+// The strip it came from keeps getting the mouse events and reports them here ('tab-drag').
+// `float` is the window hanging on the cursor; dropping it on another window's tab strip
+// moves the tab in there.
+let tabDrag = null
+let testCursor = null // automated tests never touch the real mouse
+const cursorPos = () => testCursor || screen.getCursorScreenPoint()
+const normalBounds = (w) => (w.win.isMaximized() || w.win.isFullScreen() || w.win.isMinimized() ? w.win.getNormalBounds() : w.win.getBounds())
+
+function tabDragStart(w, t, g) {
+  if (tabDrag) tabDragEnd()
+  if (!t || t.w !== w || !g || ![g.x, g.y, g.stripW, g.stripH].every(Number.isFinite)) return
+  const d = (tabDrag = { t, src: w, off: { x: Math.round(g.x), y: Math.round(g.y) }, strip: { w: g.stripW, h: g.stripH }, float: null, over: null, ended: false, heard: Date.now() })
+  // Follow the mouse from here, so a busy tab strip can't make the window lag behind. Only while
+  // the strip still reports movement: if its release event ever got lost, the window just stays put.
+  let at = ''
+  d.timer = setInterval(() => {
+    const c = cursorPos(), now = `${c.x},${c.y}`
+    if (tabDrag !== d || d.src.win.isDestroyed()) return clearInterval(d.timer)
+    if (now !== at && Date.now() - d.heard < 1000) tabDragMove()
+    at = now
+  }, 8)
+  // the old window may end up fully covered by the new one; it must keep reporting the mouse
+  w.win.webContents.setBackgroundThrottling(false)
+  if (w.win.isFullScreen()) { d.wait = true; return } // a new window can't float over a fullscreen space: open it on drop
+  if (w.tabs.length === 1) {
+    if (w.win.isMaximized()) w.win.unmaximize()
+    hidePopover(w); hideOverlay(w)
+    d.float = w
+    return tabDragMove()
+  }
+  openFloat(d)
+}
+// opening a window takes a moment, so one is prepared as soon as a tab starts being dragged
+let spareW = null, spareTimer = null
+function prepareWindow(from) {
+  clearTimeout(spareTimer)
+  if (spareW && spareW.ses !== from.ses) spareW.win.destroy()
+  if (!spareW && from.tabs.length > 1 && !from.win.isFullScreen()) {
+    const { width, height } = normalBounds(from)
+    spareW = createWindow({ from, spare: true, bounds: { width, height } })
+  }
+  spareTimer = setTimeout(() => spareW?.win.destroy(), 20000)
+}
+function openWindowFor(t, bounds, onReady) {
+  const w = spareW, from = t.w
+  if (!w || w.win.isDestroyed() || w.ses !== from.ses) return createWindow({ adopt: t, from, bounds, onReady })
+  spareW = null
+  w.spare = false
+  w.win.setBounds(bounds)
+  if (w.ready) adoptTab(w, t, from, onReady)
+  else w.onLoaded = () => adoptTab(w, t, from, onReady)
+}
+function openFloat(d) {
+  const c = cursorPos(), { width, height } = normalBounds(d.src)
+  openWindowFor(d.t, { x: c.x - d.off.x, y: c.y - d.off.y, width, height }, (w) => {
+    d.float = w
+    if (!w) { if (tabDrag === d) tabDrag = null; return }
+    if (tabDrag === d) tabDragMove() // the mouse went on while the window was opening
+    if (d.ended) tabDragDrop(d)
+  })
+}
+function tabDragMove() {
+  const d = tabDrag
+  if (!d?.float || d.float.win.isDestroyed()) return
+  const c = cursorPos()
+  d.float.win.setPosition(c.x - d.off.x, c.y - d.off.y)
+  const over = dropWindow(d, c)
+  if (d.over && d.over !== over && !d.over.win.isDestroyed()) d.over.win.webContents.send('tab-drop', null)
+  if (over !== d.over) d.float.win.setOpacity(over ? 0.55 : 1) // see-through, so the strip below stays visible
+  if (over) {
+    if (d.over !== over) over.dropIndex = undefined // its tab strip answers with 'drop-index'
+    const b = over.win.getContentBounds()
+    over.win.webContents.send('tab-drop', { x: c.x - b.x, y: c.y - b.y })
+  }
+  d.over = over
+}
+// the window whose tab strip is under the cursor, unless another window lies on top of it there
+function dropWindow(d, c) {
+  const hit = byFocus().find((x) => {
+    if (x === d.float || x.win.isDestroyed() || !x.win.isVisible() || x.win.isMinimized() || x.win.isFullScreen()) return false
+    const b = x.win.getBounds()
+    return c.x >= b.x && c.x < b.x + b.width && c.y >= b.y && c.y < b.y + b.height
+  })
+  if (!hit || hit.ses !== d.t.w.ses) return null
+  const b = hit.win.getContentBounds()
+  const inStrip = settings.data.tabLayout === 'side' ? c.x < b.x + d.strip.w : c.y < b.y + d.strip.h
+  return inStrip ? hit : null
+}
+function tabDragEnd() {
+  const d = tabDrag
+  if (!d) return
+  d.ended = true
+  clearInterval(d.timer)
+  tabDragMove()
+  if (!d.src.win.isDestroyed()) d.src.win.webContents.setBackgroundThrottling(true)
+  if (d.wait) { d.wait = false; openFloat(d); return }
+  if (d.float) tabDragDrop(d) // otherwise its window is still opening and finishes this itself
+}
+function tabDragDrop(d) {
+  if (tabDrag === d) tabDrag = null
+  const { float, over, t } = d
+  if (!float || float.win.isDestroyed()) return
+  if (over && !over.win.isDestroyed()) {
+    over.win.webContents.send('tab-drop', null)
+    if (tabs.has(t.id) && moveTab(t, over, over.dropIndex)) return over.win.focus()
+  }
+  float.win.setOpacity(1)
+  if (process.env.ARGON_TEST) return
+  float.win.focus()
+  float.active?.wc.focus()
+}
+/** "Move to new window" in the tab menu */
+function tabToNewWindow(t) {
+  const { x, y, width, height } = normalBounds(t.w)
+  openWindowFor(t, { x: x + 28, y: y + 28, width, height }, (w) => w && !process.env.ARGON_TEST && w.win.focus())
+}
+
+// ── tabs from last time ────────────────────────────────────────
+const sessionOn = () => settings.data.startup === 'restore' && !settings.data.clearOnExit
+let sessionTimer = null, quitAt = 0
+// once Argon is quitting, the windows close one by one: don't record that as "tabs closed".
+// (If a page talks you into staying, saving starts again a few seconds later.)
+const sessionHeld = () => quitAt && Date.now() - quitAt < 5000
+function saveSession() {
+  if (!sessionOn() || sessionTimer) return
+  sessionTimer = setTimeout(() => { sessionTimer = null; writeSession() }, 1000)
+}
+function writeSession() {
+  if (!sessionOn() || sessionHeld()) return
+  const list = byFocus().reverse().filter((w) => !w.isPrivate && !w.win.isDestroyed()).map(savedWindow).filter(Boolean)
+  if (!list.length) return // no window open: keep what the last one had
+  const json = JSON.stringify(list)
+  if (json === tabSession.last) return
+  tabSession.last = json
+  tabSession.data = { windows: list }
+  try { tabSession.flush() } catch (e) { console.error('saving tabs:', e.message) }
+}
+function savedWindow(w) {
+  if (w.restore) return w.restore // still opening
+  const at = new Map(), list = []
+  for (const t of w.tabs) {
+    const s = savedTab(t)
+    if (s) { at.set(t, list.length); list.push(s) }
+  }
+  if (!list.length) return null
+  return {
+    tabs: list, active: at.get(w.active) ?? 0, bounds: normalBounds(w), maximized: w.win.isMaximized(),
+    splits: (w.splits || []).filter((s) => at.has(s.a) && at.has(s.b)).map((s) => ({ a: at.get(s.a), b: at.get(s.b), ratio: s.ratio, vertical: !!s.vertical })),
+  }
+}
+function savedTab(t) {
+  if (t.sleep) return { ...t.sleep, muted: t.wc.isAudioMuted() }
+  if (t.wc.isDestroyed()) return null
+  const nh = t.wc.navigationHistory
+  let entries = nh.getAllEntries().map(({ url, title }) => ({ url, title })), index = nh.getActiveIndex()
+  if (!entries.length && t.url) { entries = [{ url: t.url, title: t.title }]; index = 0 } // hasn't loaded yet
+  if (!settings.data.rememberHistory) { entries = entries.slice(Math.max(0, index), index + 1); index = 0 }
+  const r = cleanEntries(entries, index, S)
+  return r.entries.length ? { ...r, muted: !process.env.ARGON_TEST && t.wc.isAudioMuted() } : null
+}
+function restoreTabs(w, saved) {
+  // the active tab first: the others are then added around it without ever being shown (or loaded)
+  createTab(w, null, { sleep: saved.tabs[saved.active] })
+  saved.tabs.forEach((sleep, i) => { if (i !== saved.active) createTab(w, null, { sleep, active: false, index: i }) })
+  w.splits = saved.splits.map((s) => ({ ...s, a: w.tabs[s.a], b: w.tabs[s.b] }))
+}
+function wakeTab(t) {
+  const s = t.sleep
+  if (!s || t.wc.isDestroyed()) return
+  t.sleep = null
+  if (s.entries.length < 2) return loadIn(t, t.url)
+  t.loading = true
+  setGoogleMode(t.wc, isGoogleSignin(t.url))
+  // rejects like loadURL when the page can't load; the error page is already handled in wireTab
+  try { t.wc.navigationHistory.restore({ entries: s.entries, index: s.index }).catch(() => {}) } catch { loadIn(t, t.url) }
+}
+// a window saved on a monitor that's gone would open out of sight
+function visibleBounds(b) {
+  if (!b) return undefined
+  const a = screen.getDisplayMatching(b).workArea
+  const width = Math.max(420, Math.min(b.width, a.width)), height = Math.max(300, Math.min(b.height, a.height))
+  const seen = b.x < a.x + a.width - 80 && b.x + width > a.x + 80 && b.y >= a.y - 10 && b.y < a.y + a.height - 60
+  return seen ? { x: b.x, y: b.y, width, height } : { x: a.x + Math.round((a.width - width) / 2), y: a.y + Math.round((a.height - height) / 2), width, height }
+}
+/** reopen last time's windows; false if there's nothing to bring back */
+function restoreSession(urls = []) {
+  if (!sessionOn()) { if (tabSession.data.windows?.length) tabSession.reset(); return false }
+  const saved = readSession(tabSession.data, S)
+  if (!saved.length) return false
+  let left = saved.length
+  const opened = saved.map((restore) => createWindow({
+    restore, bounds: visibleBounds(restore.bounds),
+    onReady: () => {
+      if (--left) return
+      const last = opened[opened.length - 1] // the one used last
+      if (last.win.isDestroyed()) return
+      urls.forEach((u) => createTab(last, u))
+      if (!process.env.ARGON_TEST) last.win.focus()
+    },
+  }))
+  return true
 }
 
 // ── Google sign-in compatibility ───────────────────────────────
@@ -578,6 +883,7 @@ function wireTab(t) {
   wc.on('did-stop-loading', () => { t.loading = false; push() })
   wc.on('did-navigate', (e, url) => {
     t.hasVideo = false
+    if (/^https?:/.test(url)) shield.resetTab(wc.id) // a new page starts counting from zero
     if (hostOf(url) !== hostOf(t.url)) t.favicon = null // keep icon on reloads
     t.url = url
     if (!t.w.isPrivate) store.addHistory(url, t.title)
@@ -620,7 +926,12 @@ function wireTab(t) {
     detectVideo(t).then((v) => { if (v) { t.hasVideo = true; push() } })
   })
   // Boosts: re-apply this site's restyle on every page load
-  wc.on('did-navigate', () => { t.boostKey = null; applyBoost(t) })
+  wc.on('did-navigate', () => { t.boostKey = null; t.scrollKey = null; applyBoost(t) })
+  // switch dark mode on as the page starts loading, not after, so it never flashes white
+  wc.on('did-start-navigation', (e, url, inPlace, isMain) => {
+    const d = e && typeof e.url === 'string' ? e : { url, isSameDocument: inPlace, isMainFrame: isMain }
+    if (d.isMainFrame && !d.isSameDocument) prepareDark(t, d.url)
+  })
   wc.on('dom-ready', () => { applyBoost(t, { checkDark: true }); if (t.w.tokens) wc.send('argon-gesture-style', t.w.tokens) })
   wc.on('enter-html-full-screen', () => {
     t.w.fullscreenTab = t
@@ -656,8 +967,9 @@ function wireTab(t) {
   wc.on('destroyed', () => { if (tabs.has(t.id)) destroyTab(t, { remember: false, destroyed: true }) })
 }
 
-function selectTab(t) {
+function selectTab(t, { focus = true } = {}) {
   const w = t.w
+  wakeTab(t)
   // leaving a tab that's playing music/video → show the mini player (checked directly: sites like
   // YouTube don't reliably trigger Chromium's "media started" event)
   const prev = w.active
@@ -670,7 +982,8 @@ function selectTab(t) {
   showViews(w)
   w.win.setTitle(t.title || brand.name)
   if (!w.isPrivate) extensions.selectTab(t.wc)
-  if (!t.url || t.url.startsWith(NEWTAB)) w.win.webContents.send('focus-omnibox', { blank: true }) // empty bar, ready to type
+  if (!focus) ;
+  else if (!t.url || t.url.startsWith(NEWTAB)) w.win.webContents.send('focus-omnibox', { blank: true }) // empty bar, ready to type
   else t.wc.focus()
   pushState(w)
 }
@@ -788,6 +1101,7 @@ function snapshot(w) {
 
 function pushState(w, delay = 16) {
   if (!w || !w.ready || w.win.isDestroyed()) return
+  if (!w.isPrivate) saveSession()
   pushBookmarks(w)
   if (w._pending) return
   w._pending = setTimeout(() => {
@@ -1028,7 +1342,7 @@ async function miniTick() {
     const mp = settings.data.miniPos || { fx: 0, fy: 1 }
     data.fx = mp.fx; data.fy = mp.fy // lets the player animate between card and bubble without a jump
     const key = t.id + '|' + title
-    for (const w of windows.values()) {
+    for (const w of realWindows()) {
       const onScreen = w === t.w && visibleTabs(w).includes(t)
       const allowed = !t.w.isPrivate || t.w === w // private music stays in its own window
       const auto = settings.data.miniAuto !== false && !onScreen && w.miniDismissed !== key
@@ -1266,14 +1580,14 @@ function tabMenu(w, t) {
   Menu.buildFromTemplate([
     { label: 'New tab to the right', click: () => createTab(w, NEWTAB, { index: i + 1 }) },
     { type: 'separator' },
-    { label: 'Reload', click: () => t.wc.reload() },
+    { label: 'Reload', click: () => reload(t) },
     { label: 'Duplicate', click: () => createTab(w, realUrl(t), { index: i + 1 }) },
     { label: t.wc.isAudioMuted() ? 'Unmute site' : 'Mute site', click: () => { t.wc.setAudioMuted(!t.wc.isAudioMuted()); pushState(w) } },
     ...(splitOf(t) ? [{ label: 'Exit split view', click: () => unsplit(t) }]
       : t !== w.active && !splitOf(w.active) ? [{ label: 'Split with current tab', click: () => splitWith(w, w.active, t) }]
       : [{ label: 'Open new tab in split view', click: () => { selectTab(t); splitNew(w) } }]),
     { label: settings.data.tabLayout === 'side' ? 'Show tabs on top' : 'Show tabs on the side', click: () => setTabLayout(settings.data.tabLayout === 'side' ? 'top' : 'side') },
-    { label: 'Move to new window', enabled: w.tabs.length > 1 && !w.isPrivate, click: () => { const url = realUrl(t); closeTab(t); createWindow({ url }) } },
+    { label: 'Move to new window', enabled: w.tabs.length > 1, click: () => tabToNewWindow(t) },
     { type: 'separator' },
     { label: 'Close tab', click: () => closeTab(t) },
     { label: 'Close other tabs', enabled: w.tabs.length > 1, click: () => w.tabs.filter((x) => x !== t).forEach((x) => destroyTab(x)) },
@@ -1331,9 +1645,9 @@ function shieldMenu(w) {
   const paused = shield.isAllowlisted(host)
   const fpOff = shield.fingerprintPaused(host)
   const reload = () => { settings.save(); w.active?.wc.reload(); pushAll() }
-  const n = shield.blockedFor(w.active.id)
+  const n = shield.blockedFor(w.active.id), tries = shield.attemptsFor(w.active.id)
   Menu.buildFromTemplate([
-    { label: settings.data.adblock ? `${n} ad${n === 1 ? '' : 's'} & trackers blocked on this page` : 'Ad blocking is off', enabled: false },
+    { label: settings.data.adblock ? `${n} tracker${n === 1 ? '' : 's'} & ads blocked on this page${tries > n ? `, ${tries} attempts` : ''}` : 'Ad blocking is off', enabled: false },
     { type: 'separator' },
     { label: `Shield on ${bare}`, type: 'checkbox', checked: !paused, click: () => {
       const list = settings.data.allowlist
@@ -1533,6 +1847,7 @@ function appMenu() {
 
 function reload(t) {
   if (!t) return
+  if (t.sleep) return wakeTab(t)
   const u = t.wc.getURL()
   if (u.startsWith(`${S}://error/`)) return loadIn(t, displayUrl(u))
   t.wc.reload()
@@ -1586,7 +1901,7 @@ async function setupExtensions() {
       const t = createTab(w, details.url || NEWTAB, { active: details.active !== false })
       return [t.wc, w.win]
     },
-    selectTab: (wc) => { const t = tabs.get(wc.id); if (t) selectTab(t) },
+    selectTab: (wc) => { const t = tabs.get(wc.id); if (t && !addingTab && t.w.active !== t) selectTab(t) },
     removeTab: (wc) => { const t = tabs.get(wc.id); if (t) closeTab(t) },
     createWindow: async (details) => {
       const url = Array.isArray(details.url) ? details.url[0] : details.url
@@ -1847,20 +2162,43 @@ function boostCss(b) {
 // Dark pages (Boost → Dark mode, and "Force dark" for light pages) use Chromium's own auto-dark,
 // the one behind Chrome's "Auto Dark Mode for Web Contents" flag. It darkens backgrounds and text but
 // keeps colours, photos, videos and emoji right, which an invert filter can't. Switched per tab.
+// what a page should look like before it has loaded: dark if its Boost says so, or if "Force dark"
+// is on (the check at dom-ready switches it off again for pages that are dark already)
+function prepareDark(t, url) {
+  if (t.wc.isDestroyed()) return
+  const b = t.w.isPrivate ? null : settings.data.boosts[hostOf(url)]
+  const boostDark = !!(b && b.on && b.dark)
+  const force = !boostDark && settings.data.forceDark && nativeTheme.shouldUseDarkColors && /^https?:/.test(url)
+  t.forcedDark = force
+  t.darkTries = 0
+  setAutoDark(t, boostDark || force)
+}
+// Chromium's auto-dark darkens the page but not the browser's scrollbar; a dark one to match.
+// User-level CSS, so sites that style their own scrollbar keep theirs.
+const DARK_SCROLLBAR_CSS = 'html { scrollbar-color: #6b6b6b #1c1c1c; }'
 function setAutoDark(t, on) {
+  t.wantDark = on
   if (t.wc.isDestroyed() || !!t.autoDark === on) return
   const dbg = t.wc.debugger
+  // a page that opens in a new renderer process drops the connection: connect again
+  const retry = () => {
+    t.autoDark = false
+    if (!t.wantDark || t.darkRetry || t.wc.isDestroyed() || (t.darkTries = (t.darkTries || 0) + 1) > 5) return
+    t.darkRetry = true
+    setTimeout(() => { t.darkRetry = false; if (t.wantDark) setAutoDark(t, true) }, 30)
+  }
   try {
     if (on) {
       if (!dbg.isAttached()) dbg.attach('1.3')
-      if (!t.dbgHooked) { t.dbgHooked = true; dbg.on('detach', () => { t.autoDark = false }) }
+      if (!t.dbgHooked) { t.dbgHooked = true; dbg.on('detach', () => { if (t.ourDetach) t.ourDetach = false; else retry() }) }
       t.autoDark = true
-      dbg.sendCommand('Emulation.setAutoDarkModeOverride', { enabled: true }).catch(() => { t.autoDark = false })
+      dbg.sendCommand('Emulation.setAutoDarkModeOverride', { enabled: true }).catch(retry)
     } else {
       t.autoDark = false
-      if (dbg.isAttached()) dbg.detach() // detaching drops the override
+      if (dbg.isAttached()) { t.ourDetach = true; dbg.detach() } // detaching drops the override
     }
-  } catch { t.autoDark = false }
+    syncDarkScrollbar(t)
+  } catch (e) { console.error('auto-dark:', e.message); retry() }
 }
 const PAGE_IS_LIGHT = `(() => {
   const lum = (c) => { const m = (c || '').match(/[\\d.]+/g); if (!m) return null; const [r, g, b, a = 1] = m.map(Number); if (a === 0) return null; return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255 }
@@ -1868,6 +2206,11 @@ const PAGE_IS_LIGHT = `(() => {
   const h = lum(getComputedStyle(document.documentElement).backgroundColor)
   return (b ?? h ?? 1) > 0.5
 })()`
+async function syncDarkScrollbar(t) {
+  if (t.wc.isDestroyed()) return
+  if (t.autoDark && !t.scrollKey) t.scrollKey = await t.wc.insertCSS(DARK_SCROLLBAR_CSS, { cssOrigin: 'user' }).catch(() => null)
+  else if (!t.autoDark && t.scrollKey) { const k = t.scrollKey; t.scrollKey = null; await t.wc.removeInsertedCSS(k).catch(() => {}) }
+}
 async function applyBoost(t, { checkDark = false } = {}) {
   if (!t || t.wc.isDestroyed()) return
   const url = t.wc.getURL()
@@ -1883,6 +2226,7 @@ async function applyBoost(t, { checkDark = false } = {}) {
   } else t.forcedDark = false
   if (t.wc.isDestroyed()) return
   setAutoDark(t, dark)
+  syncDarkScrollbar(t)
   if (t.boostKey) { try { await t.wc.removeInsertedCSS(t.boostKey) } catch {} t.boostKey = null }
   if (css) { try { t.boostKey = await t.wc.insertCSS(css, { cssOrigin: 'user' }) } catch {} }
 }
@@ -2160,6 +2504,7 @@ function setupUiIpc() {
       case 'chrome-height':
         // the toolbar is hidden during video fullscreen; keep its real height for when it comes back
         if (w.fullscreenTab && !a) break
+        if (w.holdInsets) { w.lateInsets = [Math.round(a), Math.round(b || 0)]; break }
         w.chromeH = Math.round(a); w.chromeL = Math.round(b || 0); layout(w)
         // first reports arrive while the bookmarks bar etc. are still appearing: wait until it's stable
         if (!w.settled) { clearTimeout(w.settleT); w.settleT = setTimeout(() => settle(w), 150) }
@@ -2189,6 +2534,13 @@ function setupUiIpc() {
         pushState(w)
         break
       }
+      case 'tab-drag':
+        if (a === 'start') prepareWindow(w)
+        else if (a === 'move') { if (tabDrag) { tabDrag.heard = Date.now(); tabDragMove() } }
+        else if (a === 'end') tabDragEnd()
+        else if (a === 'out') tabDragStart(w, tabs.get(b), c)
+        break
+      case 'drop-index': if (Number.isInteger(a)) w.dropIndex = a; break
       case 'mute-tab': if (t) { t.wc.setAudioMuted(!t.wc.isAudioMuted()); pushState(w) } break
       case 'navigate': {
         hideOverlay(w)
@@ -2280,19 +2632,23 @@ function setupPageIpc() {
       }
       return true
     },
-    'home.get': () => settings.data.home || null,
-    'home.save': (cfg) => { settings.data.home = sanitizeHome(cfg); settings.save(); return settings.data.home },
-    'home.reset': () => { delete settings.data.home; settings.save(); return null },
+    // home page profiles (src/homepages.js)
+    'home.get': () => homes.state(),
+    'home.save': (cfg, id) => homes.save(cfg, id),
+    'home.apply': (cfg, id) => homes.apply(cfg, id),
+    'home.undo': (id) => homes.undo(id),
+    'home.use': (id) => homes.use(id),
+    'home.add': (name, copyOf) => homes.add(name, copyOf),
+    'home.rename': (id, name) => homes.rename(id, name),
+    'home.remove': (id) => homes.remove(id),
     'home.pickBackground': async () => {
       const { filePaths } = await dialog.showOpenDialog({ properties: ['openFile'], filters: [{ name: 'Images', extensions: ['jpg', 'jpeg', 'png', 'webp', 'gif', 'avif', 'heic'] }] })
       if (!filePaths?.[0]) return false
       let buf = fs.readFileSync(filePaths[0])
       if (/\.heic$/i.test(filePaths[0])) buf = nativeImage.createFromBuffer(buf).toJPEG(90)
       if (buf.length > 25 * 1024 * 1024) throw new Error('Image is larger than 25 MB.')
-      fs.writeFileSync(HOME_BG(), buf)
-      return true
+      return homes.addPicture(buf) // its key, for style.bgFile
     },
-    'home.clearBackground': () => { try { fs.unlinkSync(HOME_BG()) } catch {} return true },
     'settings.set': async (key, value) => {
       if (!SETTABLE.has(key)) throw new Error('unknown setting')
       if (typeof value !== typeof settings.defaults[key]) throw new Error('bad value')
@@ -2303,6 +2659,7 @@ function setupPageIpc() {
       if (key === 'safeBrowsing' && value && !guard.count()) await guard.load().catch(() => {})
       if (key === 'showBookmarksBar' || key === 'tabLayout') appMenu()
       if (key === 'colorScheme') setColorScheme(value)
+      if (key === 'startup' || key === 'clearOnExit') { if (sessionOn()) { tabSession.last = ''; writeSession() } else tabSession.reset() }
       if (key === 'forceDark') setForceDark(value)
       if (key === 'miniPlayer' || key === 'miniAuto') value ? miniWake() : miniTick()
       if (key === 'bookmarkIcons' && value) ensureBookmarkIcons()
@@ -2487,9 +2844,11 @@ app.whenReady().then(async () => {
 
   // the very first start opens the welcome tour (unless Argon was opened to show a link)
   const firstRun = !settings.data.onboarded && !pendingUrls.length && !process.env.ARGON_TEST
-  createWindow({ url: firstRun ? `${S}://welcome/` : pendingUrls.shift() })
+  if (firstRun || !restoreSession([...pendingUrls])) {
+    createWindow({ url: firstRun ? `${S}://welcome/` : pendingUrls.shift() })
+    pendingUrls.forEach((u) => openUrl(null, u))
+  }
   setTimeout(ensureBookmarkIcons, 3000)
-  pendingUrls.forEach((u) => openUrl(null, u))
   pendingUrls.length = 0
 
   if (process.env.ARGON_SELFTEST && process.env.ARGON_TEST) selfTest()
@@ -2497,6 +2856,7 @@ app.whenReady().then(async () => {
     app.dock?.hide()
     require('./devtest')({
       windows, tabs, settings, bookmarks, history, shield, store, importer, downloads,
+      setCursor: (p) => { testCursor = p }, tabDrag: () => tabDrag, moveTab, writeSession, tabSession, extensions,
       createWindow, createTab, selectTab, closeTab, openUrl, loadIn, snapshot, suggest, runImport, listExtensions,
       session: () => browserSession, scan: () => (lastScan = importer.scan()), favicons, pushAll, ensureBookmarkIcons, extIcon,
     })
@@ -2545,6 +2905,7 @@ app.on('window-all-closed', () => { if (!isMac) app.quit() })
 
 let cleared = false
 app.on('before-quit', async (e) => {
+  if (!sessionHeld()) { writeSession(); quitAt = Date.now() }
   for (const s of [settings, bookmarks, history]) try { s.flush() } catch {}
   if (settings.data.clearOnExit && !cleared) {
     e.preventDefault()

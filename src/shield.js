@@ -42,6 +42,14 @@ const fingerprint = require('./fingerprint')
 const WEEK = 7 * 24 * 3600 * 1000
 const LOCAL_HOST = /^(localhost|127\.\d+\.\d+\.\d+|\[::1\]|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|[^.]+|.*\.(local|lan|home|internal|test))$/i
 
+// pages send a last round of reports while the next page is already opening; those are
+// blocked as well, but they don't belong in the new page's count
+function fromPreviousPage(details) {
+  try {
+    const page = details.frame?.top?.url
+    return !!page && !!details.webContents && hostOf(page) !== hostOf(details.webContents.getURL())
+  } catch { return false } // the frame is already gone
+}
 const hostOf = (url) => { try { return new URL(url).hostname } catch { return '' } }
 
 class Shield extends EventEmitter {
@@ -49,7 +57,7 @@ class Shield extends EventEmitter {
     super()
     this.settings = settings
     this.engine = null
-    this.blockedByTab = new Map() // webContentsId → count
+    this.blockedByTab = new Map() // webContentsId → { hosts: Set, attempts }
     this.httpOnlyHosts = new Set() // hosts where the https upgrade failed
     this.upgraded = new Map() // webContentsId → host we upgraded
     this.sessions = new Set()
@@ -123,9 +131,14 @@ class Shield extends EventEmitter {
   }
 
   // ── stats ───────────────────────────────────────────────
-  countBlocked(wcId) {
+  // The toolbar shows how many different trackers (servers) a page tried to reach. Pages often retry
+  // the same one over and over, so counting every attempt would make the number climb forever.
+  countBlocked(wcId, url) {
     if (wcId == null) return
-    this.blockedByTab.set(wcId, (this.blockedByTab.get(wcId) || 0) + 1)
+    let b = this.blockedByTab.get(wcId)
+    if (!b) this.blockedByTab.set(wcId, (b = { hosts: new Set(), attempts: 0 }))
+    b.hosts.add(hostOf(url).replace(/^www\./, ''))
+    b.attempts++
     this.s.blockedTotal = (this.s.blockedTotal || 0) + 1
     this.settings.save()
     this.emit('blocked', wcId)
@@ -143,8 +156,11 @@ class Shield extends EventEmitter {
     } catch { return [] }
   }
 
-  resetTab(wcId) { this.blockedByTab.set(wcId, 0) }
-  blockedFor(wcId) { return this.blockedByTab.get(wcId) || 0 }
+  resetTab(wcId) { this.blockedByTab.delete(wcId) }
+  /** different trackers blocked on the page in this tab */
+  blockedFor(wcId) { return this.blockedByTab.get(wcId)?.hosts.size || 0 }
+  /** every blocked request, retries included */
+  attemptsFor(wcId) { return this.blockedByTab.get(wcId)?.attempts || 0 }
 
   // ── attach to a session ─────────────────────────────────
   attach(ses) {
@@ -192,7 +208,7 @@ class Shield extends EventEmitter {
         const kind = this.guard.check(details.url)
         if (kind) {
           if (isMain && details.webContentsId != null) this.guard.pending.set(details.webContentsId, { url: details.url, kind })
-          this.countBlocked(details.webContentsId)
+          this.countBlocked(details.webContentsId, details.url)
           return callback({ cancel: true })
         }
       }
@@ -211,7 +227,7 @@ class Shield extends EventEmitter {
       const top = details.webContents ? details.webContents.getURL() : details.referrer
       if (this.isAllowlisted(hostOf(top))) return callback({})
       this.engine.onBeforeRequest(details, (res) => {
-        if (res.cancel || res.redirectURL) this.countBlocked(details.webContentsId)
+        if ((res.cancel || res.redirectURL) && !fromPreviousPage(details)) this.countBlocked(details.webContentsId, details.url)
         callback(res)
       })
     })

@@ -1,3 +1,4 @@
+:root { color-scheme: light dark; } /* scrollbars and form controls follow light/dark */
 /* ─────────────────────────────────────────────────────────────
    Structural CSS for the browser chrome.
    All colours, borders, fonts and sizes come from the theme
@@ -59,8 +60,12 @@ body:not(.mac) .winctl-space { width: 140px; }
   height: calc(var(--tabstrip-h) - 4px);
   z-index: 1;
 }
-.tab.dragging { opacity: .4; }
+/* dragging: the tab follows the mouse, its neighbours slide aside */
+.tab-sorting .tab:not(.dragging) { transition: transform 140ms cubic-bezier(.2,.8,.2,1); }
+.tab-sorting .tab:not(.active) { background: transparent; }
+.tab.dragging { z-index: 2; cursor: grabbing; }
 .tab.drop-before { box-shadow: inset 3px 0 0 var(--accent); }
+.tab.drop-after { box-shadow: inset -3px 0 0 var(--accent); }
 .tab .fav { width: 16px; height: 16px; flex: none; display: grid; place-items: center; }
 .tab .fav img { width: 16px; height: 16px; }
 .tab .title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: clip; mask-image: linear-gradient(90deg, #000 80%, transparent); }
@@ -257,6 +262,7 @@ body.vertical .tab.enter { animation-name: vtab-in; }
 body.vertical .tab.leaving { animation-name: vtab-out; }
 @keyframes vtab-out { to { height: 0; opacity: 0; margin-top: 0; margin-bottom: 0; border-width: 0; padding: 0; } }
 body.vertical .tab.drop-before { box-shadow: inset 0 3px 0 var(--accent); }
+body.vertical .tab.drop-after { box-shadow: inset 0 -3px 0 var(--accent); }
 body.vertical #newtab { order: -1; width: auto; height: 32px; margin: 0 8px 6px; justify-content: start; padding-left: 10px; display: flex; align-items: center; gap: 8px; border: var(--border) dashed var(--line-soft); border-radius: var(--radius); }
 body.vertical #newtab::after { content: 'New tab'; font: var(--label-font); text-transform: uppercase; letter-spacing: .06em; }
 body.vertical.vcollapsed #newtab::after { content: none; }

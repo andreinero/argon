@@ -13,6 +13,8 @@
 Bookmarks, history, cookies, site permissions, settings and extensions are stored in
 `~/Library/Application Support/Argon` on a Mac and `%APPDATA%\Argon` on Windows.
 Delete that folder and every trace is gone.
+Argon also remembers which tabs are open (address, title and back/forward list, nothing you typed)
+so it can reopen them next time. You can turn that off in Settings → History & data.
 Private windows keep everything in memory only and wipe it when you close them.
 
 ## Network connections Argon makes on its own
@@ -24,7 +26,7 @@ Private windows keep everything in memory only and wipe it when you close them.
 | Chrome Web Store (clients2.google.com) | **only** when *you* install an extension, or press "Check for updates" | The extension ID and Chromium version, which the store needs to send the file. Automatic extension updates are **off** by default. |
 | Website icons for your bookmarks | once per bookmarked site (retried after 3 days if it fails) | A normal, cookie-less request **directly to that site** for its icon, never through Google or any icon service. Can be turned off in Settings → Appearance. |
 | Search suggestions (your search engine, e.g. suggestqueries.google.com) | while you type in the address bar, if **Search suggestions** is on (default) | What you've typed so far, so the engine can suggest searches. Sent **without cookies**, never from private windows, and never for things that look like web addresses. Turn it off in Settings → Search and suggestions come only from your own history and bookmarks. |
-| Weather widget (geocoding-api.open-meteo.com, api.open-meteo.com) | only if you add it to the home page, then at most every 20 minutes | The **city name you typed** (or the one guessed from your computer's time zone). Never your actual location. No account, no cookies. |
+| Weather widget (geocoding-api.open-meteo.com, api.open-meteo.com) | only if it's on your home page (you add it, or pick the Aurora or Trail map home screen), then at most every 20 minutes | The **city name you typed** (or the one guessed from your computer's time zone). Never your actual location. No account, no cookies. |
 | News widget (the news site you picked, e.g. tagesschau.de) | only if you add it, at most every 15 minutes | That someone downloaded its public RSS feed. No cookies. |
 
 That's the complete list. Everything else Argon loads is a page you opened or an extension you installed.

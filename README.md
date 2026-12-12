@@ -6,7 +6,7 @@ Argon is a free, open source web browser for macOS and Windows, focused on priva
 - **Built in:** an ad and tracker blocker, fingerprint protection, phishing and malware warnings that are checked on your computer, and a customizable home page.
 - **Not included:** no account, no telemetry, no crash reports, no sync, and no Argon server.
 - **License:** MIT, free of charge.
-- **Version:** 0.1.0. Runs on macOS (Apple Silicon) and Windows 10/11 (x64). Windows support is newer and less tested.
+- **Version:** 0.2.0. Runs on macOS (Apple Silicon) and Windows 10/11 (x64). Windows support is newer and less tested.
 
 ## Contents
 
@@ -36,7 +36,7 @@ That covers YouTube ads too, and the lists are refreshed once a week. The blocki
 
 There are two levels. **Standard** is the default. **Strict** adds uBlock's cookie-notice and annoyance lists plus Fanboy's Cookie Monster list, so most cookie banners never show up.
 
-The counter in the toolbar shows how many things were blocked on the current page. Click it to pause the blocker for one site, or to turn off fingerprint protection for one site if something breaks.
+The counter in the toolbar shows how many different trackers were blocked on the current page. If a page keeps retrying the same one, it still counts as one; the menu shows the number of attempts too. Click it to pause the blocker for one site, or to turn off fingerprint protection for one site if something breaks.
 
 ### Privacy
 
@@ -92,7 +92,11 @@ The new tab page is made of pieces you can add, remove, resize and drag anywhere
 - weather, a calendar, news headlines, a to-do list and a timer
 - privacy stats (blocked count, data collected about you: zero)
 
-You choose the colours, fonts, corner rounding and background image, or start from a preset. With free layout, the page scales like a slide, so it looks the same at any window size.
+You choose the colours, fonts, corner rounding and background image. Or pick one of the twelve ready-made home screens in Customize, like Dunes, Terminal or Night city, and change whatever you want from there. The wallpapers come with Argon. If you don't like it, Undo brings your old page back.
+
+**Profiles** let you keep several home pages, for example one for work and one for the evening. Each has its own elements, look, notes and background. Make them in Customize and switch with the little button next to it.
+
+With free layout, the page scales like a slide, so it looks the same at any window size.
 
 ### Mini player
 
@@ -106,7 +110,8 @@ It works with YouTube and most music and video streaming sites, because it uses 
 - **App icon picker** with eight built-in icons, or your own image. On a Mac it changes the Dock and Finder icon. On Windows it changes the taskbar, Start menu and desktop shortcut.
 - **Dark mode for every site.** Sites without their own dark mode can be darkened with Chromium's built-in auto-dark, the same one behind Chrome's experimental flag. Colours, photos and emoji stay as they are.
 - **Boosts** let you restyle any site: dark mode, colours, fonts, your own CSS, or "zap" elements you never want to see again. They're remembered per site.
-- **Tabs** on top or vertical on the side, split view with two sites next to each other, and picture-in-picture.
+- **Tabs** on top or vertical on the side, split view with two sites next to each other, and picture-in-picture. Drag a tab out to give it its own window, or onto another window to move it there. The page keeps running while it moves.
+- **Your tabs come back** when you reopen Argon, also after a crash. Private windows are never saved, and you can switch it off.
 - **Search** with Google, DuckDuckGo, Brave Search, Startpage, Mojeek, Ecosia or Bing.
 - **Trackpad gestures** on a Mac: swipe to go back and forward, pinch to zoom.
 - **A short welcome tour** on first launch. It sets up the look and the search engine and offers to import from your old browser.
@@ -129,7 +134,7 @@ None of these requests contain anything about you, and none send cookies. Every 
 
 ## Install
 
-**Windows:** the installer will be on the [Releases page](https://github.com/andreinero/argon/releases) once the first release is published. It's built by GitHub Actions straight from this repository. Until it's code signed, Windows SmartScreen may warn about an unknown publisher. Click "More info", then "Run anyway". There's also a zip version that runs without installing.
+**Windows:** get the installer from the [Releases page](https://github.com/andreinero/argon/releases). It's built by GitHub Actions straight from this repository. Until it's code signed, Windows SmartScreen may warn about an unknown publisher. Click "More info", then "Run anyway".
 
 **Mac:** there's no download yet, so you build it yourself (see below, it takes a few minutes). The app is signed only for your own Mac. If you copy it to someone else's, they'll have to right-click it and choose Open the first time.
 
@@ -218,6 +223,8 @@ src/
   privacy.js      session hardening: headers, permissions, WebRTC, Google sign-in
   importer.js     reads bookmarks and extensions from other browsers
   updater.js      the weekly engine check and the Mac update flow
+  homepages.js    home page profiles and their background pictures
+  tabsession.js   which windows and tabs to reopen on the next start
   store.js        settings, bookmarks and history on disk, with their defaults
   preload-*.js    small scripts that run inside web pages and the browser UI
 ui/               the browser itself: tab strip, toolbar, address bar, panels, mini player

@@ -171,7 +171,7 @@ if (!isPrivate) wireActions()
 $('tabstrip').ondblclick = (e) => { if (e.target.closest('.drag-fill, .lights') || e.target === $('tabstrip')) A.send('window', 'max') }
 
 // ── tabs ──────────────────────────────────────
-let dragId = null
+let press = null // the tab under the mouse button: { id, el, … } – becomes a drag once it moves
 function renderTabs() {
   const box = $('tabs')
   const n = S.tabs.length
@@ -196,10 +196,9 @@ function renderTabs() {
     let el = old.get(t.id)
     if (!el) {
       el = document.createElement('div')
-      el.className = 'tab' + (renderedOnce ? ' enter' : '')
+      el.className = 'tab' + (renderedOnce && old.size ? ' enter' : '')
       el.addEventListener('animationend', (e) => { if (e.animationName === 'tab-in') el.classList.remove('enter') })
       el.dataset.id = t.id
-      el.draggable = true
       el.innerHTML = `<span class="fav"></span><span class="title"></span><span class="splitmark" title="In split view">${I.splitMark}</span><span class="audio"></span><button class="x">${I.close}</button>`
       el.onmousedown = (e) => {
         if (e.button === 0 && !e.target.closest('.x, .audio')) A.send('select-tab', t.id)
@@ -209,15 +208,7 @@ function renderTabs() {
       el.oncontextmenu = (e) => { e.preventDefault(); A.send('tab-menu', t.id) }
       el.querySelector('.x').onclick = (e) => { e.stopPropagation(); A.send('close-tab', t.id) }
       el.querySelector('.audio').onclick = (e) => { e.stopPropagation(); A.send('mute-tab', t.id) }
-      el.ondragstart = (e) => { dragId = t.id; el.classList.add('dragging'); e.dataTransfer.effectAllowed = 'move' }
-      el.ondragend = () => { dragId = null; el.classList.remove('dragging'); box.querySelectorAll('.drop-before').forEach((x) => x.classList.remove('drop-before')) }
-      el.ondragover = (e) => { if (dragId == null) return; e.preventDefault(); box.querySelectorAll('.drop-before').forEach((x) => x.classList.remove('drop-before')); el.classList.add('drop-before') }
-      el.ondrop = (e) => {
-        e.preventDefault()
-        if (dragId == null || dragId === t.id) return
-        const ids = S.tabs.map((x) => x.id).filter((id) => id !== dragId)
-        A.send('move-tab', dragId, ids.indexOf(t.id))
-      }
+      el.onpointerdown = (e) => { if (e.button === 0 && !e.target.closest('.x, .audio')) pressTab(e, t.id, el) }
     }
     el.title = `${t.title}\n${t.url}`
     el.classList.toggle('active', t.id === S.active)
@@ -255,9 +246,133 @@ function renderTabs() {
   renderedOnce = true
 }
 let renderedOnce = false
-// drop on empty strip → move to end
-$('tabstrip').ondragover = (e) => { if (dragId != null) e.preventDefault() }
-$('tabstrip').ondrop = (e) => { if (dragId != null && !e.target.closest('.tab')) A.send('move-tab', dragId, S.tabs.length) }
+
+// ── dragging tabs ─────────────────────────────
+// Inside the strip the tab follows the mouse and the others make room. Pulled out of the
+// strip it becomes a window of its own (main process, 'tab-drag'); this strip keeps getting
+// the mouse events until the button is released, wherever the mouse is.
+const isVertical = () => document.body.classList.contains('vertical')
+const PULL = 22 // px outside the strip before the tab comes off
+
+function pressTab(e, id, el) {
+  endDrag()
+  const r = el.getBoundingClientRect()
+  press = { id, el, pid: e.pointerId, x: e.clientX, y: e.clientY, gx: e.clientX - r.left, gy: e.clientY - r.top, mode: 'press' }
+  addEventListener('pointermove', dragMove)
+  addEventListener('pointerup', dragUp)
+  addEventListener('pointercancel', dragUp)
+}
+function dragMove(e) {
+  const d = press
+  if (!d) return
+  if (!(e.buttons & 1)) return dragUp(e) // the release was missed
+  if (d.mode === 'out') return A.send('tab-drag', 'move')
+  if (d.mode === 'press') {
+    if (Math.hypot(e.clientX - d.x, e.clientY - d.y) < 6) return
+    if (!S.tabs.some((t) => t.id === d.id)) return endDrag()
+    try { $('tabs').setPointerCapture(d.pid) } catch {}
+    startSort(d)
+  }
+  const v = isVertical(), strip = $('tabstrip').getBoundingClientRect()
+  const off = v
+    ? e.clientX < strip.left - PULL || e.clientX > strip.right + PULL || e.clientY < -PULL || e.clientY > innerHeight + PULL
+    : e.clientY < strip.top - PULL || e.clientY > strip.bottom + PULL || e.clientX < -PULL || e.clientX > innerWidth + PULL
+  // the only tab of a window: dragging it moves the window
+  if (off || S.tabs.length === 1) return pullOut(d, strip)
+  sortMove(d, v ? e.clientY - d.y : e.clientX - d.x)
+}
+function dragUp(e) {
+  const d = press
+  if (!d) return
+  if (d.mode === 'out') A.send('tab-drag', 'end')
+  else if (d.mode === 'sort') dropSorted(d, e.type === 'pointercancel')
+  endDrag()
+}
+function endDrag() {
+  if (!press) return
+  removeEventListener('pointermove', dragMove)
+  removeEventListener('pointerup', dragUp)
+  removeEventListener('pointercancel', dragUp)
+  clearSort()
+  press = null
+}
+
+function startSort(d) {
+  d.mode = 'sort'
+  if (S.tabs.length > 1) A.send('tab-drag', 'start')
+  document.body.classList.add('tab-sorting')
+  const v = isVertical(), box = $('tabs').getBoundingClientRect()
+  d.els = [...$('tabs').querySelectorAll('.tab:not(.leaving)')]
+  d.pos = d.els.map((el) => { const r = el.getBoundingClientRect(); return v ? { at: r.top, size: r.height } : { at: r.left, size: r.width } })
+  d.from = d.to = d.els.indexOf(d.el)
+  d.el.classList.add('dragging')
+  const me = d.pos[d.from], last = d.pos[d.pos.length - 1]
+  d.step = d.pos.length > 1 ? d.pos[1].at - d.pos[0].at : me.size
+  d.min = d.pos[0].at - me.at
+  d.max = last.at + last.size - me.at - me.size
+  if (!v) d.max = Math.min(d.max, box.right - me.at - me.size)
+}
+function sortMove(d, delta) {
+  const v = isVertical(), axis = v ? 'Y' : 'X'
+  d.delta = Math.max(d.min, Math.min(d.max, delta))
+  d.el.style.transform = `translate${axis}(${d.delta}px)`
+  d.to = Math.max(0, Math.min(d.els.length - 1, d.from + Math.round(d.delta / d.step)))
+  d.els.forEach((el, i) => {
+    if (i === d.from) return
+    const shift = i > d.from && i <= d.to ? -d.step : i < d.from && i >= d.to ? d.step : 0
+    el.style.transform = shift ? `translate${axis}(${shift}px)` : ''
+  })
+}
+function clearSort() {
+  document.body.classList.remove('tab-sorting')
+  for (const el of press?.els || []) { el.style.transform = ''; el.classList.remove('dragging') }
+}
+function dropSorted(d, cancelled) {
+  const i = S.tabs.findIndex((t) => t.id === d.id)
+  const before = d.el.getBoundingClientRect()
+  clearSort()
+  if (i >= 0 && d.to !== d.from && !cancelled) {
+    S.tabs.splice(d.to, 0, ...S.tabs.splice(i, 1)) // show the new order at once, main confirms it
+    renderTabs()
+    A.send('move-tab', d.id, d.to)
+  }
+  // glide the last bit into place
+  const after = d.el.getBoundingClientRect()
+  const dx = before.left - after.left, dy = before.top - after.top
+  if (dx || dy) d.el.animate([{ transform: `translate(${dx}px, ${dy}px)`, zIndex: 2 }, { transform: 'none', zIndex: 2 }], { duration: 140, easing: 'cubic-bezier(.2,.8,.2,1)' })
+}
+function pullOut(d, strip) {
+  const r = d.el.getBoundingClientRect(), first = $('tabs').querySelector('.tab:not(.leaving)')
+  clearSort()
+  const f = first.getBoundingClientRect()
+  d.mode = 'out'
+  // where the mouse ends up in the new window: on its first tab, at the same spot of the tab
+  A.send('tab-drag', 'out', d.id, {
+    x: f.left + Math.min(d.gx, (isVertical() ? r.width : 210) - 8),
+    y: (isVertical() ? f.top + $('tabs').scrollTop : strip.bottom - r.height) + Math.min(d.gy, r.height - 2),
+    stripW: strip.width, stripH: strip.height,
+  })
+}
+
+// a tab from another window is held over this strip: mark the spot where it would land
+function markDrop(i) {
+  const els = [...$('tabs').querySelectorAll('.tab:not(.leaving)')]
+  els.forEach((el, k) => {
+    el.classList.toggle('drop-before', k === i)
+    el.classList.toggle('drop-after', i === els.length && k === els.length - 1)
+  })
+}
+A.on('tab-drop', (p) => {
+  if (!p) return markDrop(-1)
+  const els = [...$('tabs').querySelectorAll('.tab:not(.leaving)')]
+  const i = els.findIndex((el) => {
+    const r = el.getBoundingClientRect()
+    return isVertical() ? p.y < r.top + r.height / 2 : p.x < r.left + r.width / 2
+  })
+  const at = i < 0 ? els.length : i
+  markDrop(at)
+  A.send('drop-index', at)
+})
 window.addEventListener('resize', () => S && renderTabs())
 
 // ── omnibox ───────────────────────────────────

@@ -72,6 +72,7 @@ const settings = new JsonStore('settings', {
   updateCheck: true, // look for a newer Chromium engine once a week (asks npm which version is newest)
   updateCheckedAt: 0,
   homeUrl: '',
+  startup: 'restore', // when Argon starts: 'restore' = last time's windows and tabs | 'home' = home page
   migrations: [],
 })
 // one-time: switch the old DuckDuckGo default to Google (user's choice)
@@ -169,7 +170,12 @@ function updateHistoryTitle(url, title) {
   if (h && title) { h.title = title; history.save() }
 }
 
+// ── open windows and tabs, for the next start (see tabsession.js) ──
+const tabSession = new JsonStore('session', { windows: [] })
+const homeStore = new JsonStore('home', { active: 'main', list: [] }) // home page profiles, see homepages.js
+
 module.exports = {
+  tabSession, homeStore,
   JsonStore, settings, bookmarks, history,
   isBookmarked, addBookmark, removeBookmark, removeBookmarkByUrl, updateBookmark, addFolder,
   findBookmark, reId, countUrls, newId,

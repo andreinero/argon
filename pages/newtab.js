@@ -5,7 +5,7 @@
 const uid = () => Math.random().toString(36).slice(2, 9)
 
 const DEFAULT_STYLE = {
-  bg: '', fg: '', accent: '', card: '', image: false, imageDim: 25, imageBlur: 0,
+  bg: '', fg: '', accent: '', card: '', image: false, art: '', bgFile: '', imageDim: 25, imageBlur: 0,
   font: 'theme', align: 'center', width: 'normal', radius: -1, border: -1,
   shadow: true, scale: 100, gap: 36, motion: true, layout: 'stack',
 }
@@ -271,13 +271,17 @@ let cfg, info, settings, stats, topSites = [], bookmarksFlat = [], icons = {}
 let editing = false, openWidget = null
 
 // ── persistence ────────────────────────────────
-let saveTimer
+let saveTimer = 0, page = { id: '', name: '', canUndo: false, profiles: [] } // the profile this tab shows
+const saveNow = async () => {
+  if (!saveTimer) return
+  clearTimeout(saveTimer); saveTimer = 0
+  // keep editing the same object – the panel's controls hold references to it
+  try { await call('home.save', cfg, page.id) } catch (e) { console.error(e) }
+}
 function save() {
+  page.own = undefined // changed by hand: from now on this page counts as yours
   clearTimeout(saveTimer)
-  saveTimer = setTimeout(async () => {
-    // keep editing the same object – the panel's controls hold references to it
-    try { await call('home.save', cfg) } catch (e) { console.error(e) }
-  }, 250)
+  saveTimer = setTimeout(saveNow, 250)
 }
 const update = (fn) => { fn(); render(); if (editing) renderPanel(); save() }
 
@@ -294,7 +298,7 @@ function applyStyle() {
   const setVar = (k, v) => (v ? r.setProperty(k, v) : r.removeProperty(k))
   setVar('--bg', st.bg); setVar('--toolbar-bg', st.bg)
   setVar('--fg', st.fg); setVar('--line', st.fg)
-  setVar('--muted', st.fg && `color-mix(in srgb, ${st.fg} 58%, ${st.bg || 'transparent'})`)
+  setVar('--muted', st.fg && `color-mix(in srgb, ${st.fg} ${st.image && st.art ? 80 : 58}%, ${st.bg || 'transparent'})`)
   setVar('--line-soft', st.fg && `color-mix(in srgb, ${st.fg} 22%, transparent)`)
   setVar('--hover', st.fg && `color-mix(in srgb, ${st.fg} 8%, transparent)`)
   setVar('--accent', st.accent)
@@ -318,7 +322,7 @@ function applyStyle() {
   r.setProperty('--wz', free ? st.scale / 100 : 1)
   const bg = $('#bgimg')
   if (st.image) {
-    bg.style.backgroundImage = `url("/user-bg?v=${cfg._bgv || 0}")`
+    bg.style.backgroundImage = st.art ? `url("/assets/home/${st.art}.jpg")` : `url("/user-bg?f=${st.bgFile || ''}&v=${cfg._bgv || 0}")`
     bg.style.filter = st.imageBlur ? `blur(${st.imageBlur}px)` : ''
     bg.style.setProperty('--dim', st.imageDim / 100)
     bg.classList.add('on')
@@ -926,6 +930,66 @@ function themeVars() {
   return out
 }
 
+// ── profiles: several home pages, switch between them any time ──
+// shows whatever profile the main process says is the active one
+function showPage(s) {
+  const other = s.id !== page.id
+  page = s
+  cfg = s.home && Array.isArray(s.home.widgets) ? s.home : DEFAULT_HOME()
+  cfg.widgets = cfg.widgets.filter((w) => TYPES[w.type]) // elements that no longer exist (e.g. the old radio)
+  cfg.style = { ...DEFAULT_STYLE, ...(cfg.style || {}) }
+  cfg._bgv = Date.now()
+  if (cfg.style.layout === 'free' && cfg.widgets.some((w) => typeof w.cx !== 'number')) { cfg.widgets.forEach(centreOf); save() }
+  openWidget = null
+  if (other) greetTyped = ''
+  firstRender = true // let the new page's elements come in like on a fresh tab
+  render(); renderSwitcher()
+  if (editing) renderPanel()
+}
+const switchTo = async (id) => { if (id === page.id) return; await saveNow(); showPage(await call('home.use', id)) }
+const addProfile = async (copy) => { await saveNow(); try { showPage(await call('home.add', copy ? `${page.name} copy` : '', copy ? page.id : '')) } catch (e) { alert(cleanErr(e)) } }
+
+// the small button next to Customize (only with two or more profiles)
+function renderSwitcher() {
+  const box = $('#profiles')
+  box.hidden = page.profiles.length < 2
+  if (box.hidden) return box.replaceChildren()
+  const menu = h('div', { class: 'pf-menu', role: 'menu', hidden: true }, page.profiles.map((p) =>
+    h('button', { class: 'pf-item' + (p.id === page.id ? ' on' : ''), role: 'menuitemradio', 'aria-checked': String(p.id === page.id), onclick: () => { menu.hidden = true; switchTo(p.id) } }, p.name)))
+  box.replaceChildren(menu, h('button', { class: 'pf-btn', title: 'Switch home page', 'aria-haspopup': 'menu', onclick: () => { menu.hidden = !menu.hidden } }, h('span', { text: page.name }), h('i', { text: '▴' })))
+}
+addEventListener('pointerdown', (e) => { const m = $('#profiles .pf-menu'); if (m && !e.target.closest('#profiles')) m.hidden = true })
+addEventListener('keydown', (e) => { const m = $('#profiles .pf-menu'); if (e.key === 'Escape' && m) m.hidden = true })
+
+function profilesSection() {
+  const name = h('input', { type: 'text', value: page.name, maxlength: 40, 'aria-label': 'Profile name' })
+  name.onchange = async () => { const s = await call('home.rename', page.id, name.value); page = { ...page, name: s.profiles.find((p) => p.id === page.id)?.name || page.name, profiles: s.profiles }; renderSwitcher(); renderPanel() }
+  name.onkeydown = (e) => { if (e.key === 'Enter') name.blur() }
+  return h('section', {}, h('h3', { text: 'Profiles' }),
+    h('div', { class: 'pf-list' },
+      page.profiles.map((p) => h('button', { class: 'pf-chip' + (p.id === page.id ? ' on' : ''), title: p.name, onclick: () => switchTo(p.id) }, p.name)),
+      h('button', { class: 'pf-chip add', title: 'New profile with Argon’s default page', onclick: () => addProfile(false) }, '+ New')),
+    h('div', { class: 'pf-edit' }, name,
+      h('button', { class: 'mini', title: 'New profile that starts as a copy of this one', onclick: () => addProfile(true) }, 'Duplicate'),
+      page.profiles.length > 1 ? h('button', { class: 'mini danger', title: 'Delete this profile', onclick: async () => {
+        if (!confirm(`Delete the profile “${page.name}”? Its elements, notes and background go with it.`)) return
+        clearTimeout(saveTimer); saveTimer = 0
+        try { showPage(await call('home.remove', page.id)) } catch (e) { alert(cleanErr(e)) }
+      } }, 'Delete') : null),
+    h('p', { class: 'muted', style: 'font-size:12px;margin:8px 0 10px', text: 'Every profile is its own home page, with its own elements, look and background.' }))
+}
+
+// ── ready-made home screens (homedesigns.js) ──
+function designsSection() {
+  return h('section', {}, h('h3', { text: 'Home screens' }),
+    h('div', { class: 'hd-grid' }, HOME_DESIGNS.map((d, i) => h('button', {
+      class: 'hd' + (cfg.design === d.id ? ' on' : ''), title: `Use ${d.name} on “${page.name}”`,
+      onclick: async () => { await saveNow(); showPage(await call('home.apply', buildDesign(d, page.own === undefined ? cfg : page.own), page.id)) },
+    }, h('img', { src: `/assets/home/thumb-${d.id}.jpg`, alt: '' }), h('span', { text: `${i + 1} ${d.name}` })))),
+    page.canUndo ? h('button', { class: 'hd-undo', onclick: async () => { await saveNow(); showPage(await call('home.undo', page.id)) } }, '↺ Undo, bring my page back') : null,
+    h('p', { class: 'muted', style: 'font-size:12px;margin:8px 0 10px', text: `Replaces the page in “${page.name}”. You can undo it, or make a new profile first and keep both.` }))
+}
+
 function renderPanel() {
   const st = cfg.style
   const panel = $('#panel')
@@ -953,13 +1017,13 @@ function renderPanel() {
       h('button', { class: 'mini', title: 'Put everything back in a tidy column', onclick: () => update(() => { st.layout = 'stack' }) }, 'Tidy column')) : null)
 
   // the browser's design (same as Settings › Appearance) – changes Argon everywhere
-  const design = h('section', {}, h('h3', { text: 'Design' }),
+  const design = h('section', {}, h('h3', { text: 'Browser design' }),
     h('div', { class: 'designs' }, (themeList || []).map((th) => h('button', {
       class: 'design' + (th.id === settings.theme ? ' on' : ''), title: th.description,
       onclick: () => switchTheme(th.id),
     }, h('b', { text: th.name }), h('span', { text: th.description })))),
     h('p', { class: 'muted', style: 'font-size:12px;margin:8px 0 10px', text: 'Changes the whole browser, not just this page.' }))
-  const presets = h('section', {}, h('h3', { text: 'Presets' }), h('div', { class: 'presets' }, PRESETS.map((p) =>
+  const presets = h('section', {}, h('h3', { text: 'Colour presets' }), h('div', { class: 'presets' }, PRESETS.map((p) =>
     // a preset only changes the *look*; layout, positions, size, spacing and background image stay
     h('button', { class: 'preset', onclick: () => update(() => {
       cfg.style = { ...cfg.style, bg: '', fg: '', accent: '', card: '', font: 'theme', customFont: '', radius: -1, border: -1, shadow: true, ...p.style }
@@ -986,9 +1050,9 @@ function renderPanel() {
   const image = h('section', {}, h('h3', { text: 'Background image' }),
     h('div', { class: 'row', style: 'margin-bottom:10px' },
       h('button', { onclick: async () => {
-        try { if (await call('home.pickBackground')) update(() => { st.image = true; cfg._bgv = Date.now() }) } catch (e) { alert(String(e.message || e).replace(/^.*Error: /, '')) }
+        try { const key = await call('home.pickBackground'); if (key) update(() => { st.image = true; st.art = ''; st.bgFile = key; cfg._bgv = Date.now() }) } catch (e) { alert(String(e.message || e).replace(/^.*Error: /, '')) }
       } }, st.image ? 'Change image…' : 'Choose image…'),
-      st.image ? h('button', { class: 'danger', onclick: async () => { await call('home.clearBackground'); update(() => { st.image = false }) } }, 'Remove') : null),
+      st.image ? h('button', { class: 'danger', onclick: () => update(() => { st.image = false; st.art = ''; st.bgFile = '' }) }, 'Remove') : null),
     st.image ? row('Dim', ...range(0, 90, st.imageDim, (v) => { st.imageDim = v; applyStyle() }, '%')) : null,
     st.image ? row('Blur', ...range(0, 40, st.imageBlur, (v) => { st.imageBlur = v; applyStyle() }, 'px')) : null)
 
@@ -1019,12 +1083,11 @@ function renderPanel() {
     row('Animations', h('label', { class: 'toggle' }, motion, h('span'))))
 
   const reset = h('section', { style: 'border:0' }, h('button', { class: 'danger', onclick: async () => {
-    if (!confirm('Reset the home page to the default layout and style?')) return
-    await call('home.clearBackground'); await call('home.reset')
-    cfg = DEFAULT_HOME(); openWidget = null; render(); renderPanel(); save()
-  } }, 'Reset home page'))
+    if (!confirm(`Put “${page.name}” back to Argon’s default page? You can undo it.`)) return
+    await saveNow(); showPage(await call('home.apply', null, page.id))
+  } }, 'Reset this page'))
 
-  panel.replaceChildren(head, design, layout, presets, elements, colours, image, style, reset)
+  panel.replaceChildren(head, profilesSection(), designsSection(), layout, presets, elements, colours, image, style, design, reset)
   panel.scrollTop = scroll
 }
 
@@ -1111,12 +1174,7 @@ ready.then(async (r) => {
   walk(bms.bar); walk(bms.other)
   bookmarksFlat = flat
   if (info.personal) await new Promise((ok) => document.head.append(h('script', { src: '/personal/newtab.js', onload: ok, onerror: ok })))
-  cfg = home && Array.isArray(home.widgets) ? home : DEFAULT_HOME()
-  cfg.widgets = cfg.widgets.filter((w) => TYPES[w.type]) // elements that no longer exist (e.g. the old radio)
-  cfg.style = { ...DEFAULT_STYLE, ...(cfg.style || {}) }
-  cfg._bgv = Date.now()
-  if (cfg.style.layout === 'free' && cfg.widgets.some((w) => typeof w.cx !== 'number')) { cfg.widgets.forEach(centreOf); save() }
   document.title = 'New tab'
-  render()
+  showPage(home)
   if (location.hash === '#customize') setEditing(true)
 })

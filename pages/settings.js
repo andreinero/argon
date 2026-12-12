@@ -185,6 +185,8 @@ ready.then(async ({ settings, info }) => {
 
   // ── data
   $('#opt-data').append(
+    h('div', { class: 'opt' }, h('div', { class: 'txt' }, h('b', { text: 'When Argon starts' }), h('span', { text: 'Last time’s tabs: your windows and tabs come back, also after a crash. They’re saved on this computer only, and private windows never are. Doesn’t apply while “Clear everything when I quit” is on.' })),
+      seg('startup', [['restore', 'Last time’s tabs'], ['home', 'Home page']])),
     toggle('rememberHistory', 'Remember browsing history', 'Used only for address-bar suggestions and the new-tab page.'),
     toggle('clearOnExit', 'Clear everything when I quit', 'History, cookies, logins and cache are wiped on every exit.'),
   )

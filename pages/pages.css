@@ -1,3 +1,4 @@
+:root { color-scheme: light dark; } /* scrollbars and form controls follow light/dark */
 /* Structural CSS for internal pages. Colours/fonts come from the theme. */
 * { box-sizing: border-box; }
 html { background: var(--bg); color: var(--fg); }
