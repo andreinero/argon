@@ -78,7 +78,12 @@ insetObserver.observe($('tabstrip'))
 
 // ── buttons ───────────────────────────────────
 // restart a CSS animation class on an element
-const replay = (el, cls) => { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls) }
+// play a short animation once. The class has to go again: a button whose icon is redrawn while the
+// class is still on starts the animation over (the reload icon kept spinning on busy pages)
+const replay = (el, cls) => {
+  el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls)
+  clearTimeout(el.replayT); el.replayT = setTimeout(() => el.classList.remove(cls), 600)
+}
 $('back').onclick = () => { replay($('back'), 'nudge'); A.send('back') }
 $('forward').onclick = () => { replay($('forward'), 'nudge'); A.send('forward') }
 $('reload').onclick = () => { if (!S?.loading) replay($('reload'), 'spin'); A.send(S?.loading ? 'stop' : 'reload') }
@@ -647,7 +652,10 @@ A.on('state', (state) => {
 
   $('back').disabled = !state.canGoBack
   $('forward').disabled = !state.canGoForward
-  $('reload').innerHTML = state.loading ? I.stop : I.reload
+  if ($('reload').dataset.icon !== (state.loading ? 'stop' : 'reload')) { // only redraw when it changes
+    $('reload').dataset.icon = state.loading ? 'stop' : 'reload'
+    $('reload').innerHTML = state.loading ? I.stop : I.reload
+  }
   $('reload').title = state.loading ? 'Stop' : 'Reload (⌘R)'
   // a different tab/pane became active → show its address (unless the user is typing right now)
   if (editing && state.active !== lastActive && !(document.hasFocus() && document.activeElement === url)) editing = false
