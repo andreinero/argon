@@ -988,14 +988,17 @@ function wireTab(t) {
     if (d.isMainFrame && !d.isSameDocument) prepareDark(t, d.url)
   })
   wc.on('dom-ready', () => { applyBoost(t, { checkDark: true }); if (t.w.tokens) wc.send('argon-gesture-style', t.w.tokens) })
+  // Electron puts the window in and out of fullscreen for the video itself. Asking it a second time
+  // left its "entering video fullscreen" flag set, so on the way out the page was told it was still
+  // fullscreen, and YouTube's button stopped working. htmlFs: the window is only fullscreen for the video
   wc.on('enter-html-full-screen', () => {
     t.w.fullscreenTab = t
-    if (!t.w.win.isFullScreen()) { t.w.htmlFs = true; t.w.win.setFullScreen(true) }
+    t.w.htmlFs = !t.w.win.isFullScreen()
     layout(t.w); push()
   })
   wc.on('leave-html-full-screen', () => {
     t.w.fullscreenTab = null
-    if (t.w.htmlFs) { t.w.htmlFs = false; t.w.win.setFullScreen(false) }
+    t.w.htmlFs = false
     layout(t.w); push()
   })
   wc.on('found-in-page', (e, r) => {
