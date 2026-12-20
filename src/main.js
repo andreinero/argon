@@ -33,8 +33,8 @@ protocol.registerSchemesAsPrivileged([
 ])
 
 const store = require('./store')
-const { settings, bookmarks, history, tabSession, homeStore } = store
-const { cleanEntries, readSession } = require('./tabsession')
+const { settings, bookmarks, history, tabSession, windowPlace, homeStore } = store
+const { cleanEntries, readPlace, readSession } = require('./tabsession')
 // Third-party cookies: blocked natively by Chromium (zero per-request cost,
 // also covers cookies set from JavaScript). Changing it needs a restart.
 if (settings.data.blockThirdPartyCookies) app.commandLine.appendSwitch('test-third-party-cookie-phaseout')
@@ -207,6 +207,12 @@ function setupSession(ses, { isPrivate }) {
 // adopt/from: take over a live tab from another window · restore: a saved window from last time
 function createWindow({ isPrivate = false, url, bounds, adopt, from, restore, spare = false, onReady } = {}) {
   if (from) isPrivate = from.isPrivate
+  // with no other window open, the new one opens where the last one was
+  let place = restore
+  if (!restore && !from && !bounds && !realWindows().some((x) => isPrivate || !x.isPrivate)) {
+    place = readPlace(windowPlace.data)
+    bounds = visibleBounds(place.bounds)
+  }
   const dark = nativeTheme.shouldUseDarkColors
   const win = new BrowserWindow({
     width: bounds?.width || 1320, height: bounds?.height || 860,
@@ -227,7 +233,7 @@ function createWindow({ isPrivate = false, url, bounds, adopt, from, restore, sp
     ses = session.fromPartition(`${S}-private-${++privateCount}`) // in-memory only
     setupSession(ses, { isPrivate: true })
   }
-  const w = { win, ses, isPrivate, tabs: [], active: null, chromeH: 84, chromeL: 0, overlay: null, overlayRect: null, fullscreenTab: null, ready: false, settled: false, restore, spare, focusAt: 0 }
+  const w = { win, ses, isPrivate, tabs: [], active: null, chromeH: 84, chromeL: 0, overlay: null, overlayRect: null, fullscreenTab: null, ready: false, settled: false, restore, spare, focusAt: 0, maximized: !!place?.maximized, normal: place?.bounds && bounds }
   windows.set(win.id, w)
 
   win.loadFile(UI_HTML, { query: { private: isPrivate ? '1' : '0', theme: settings.data.theme } })
@@ -236,16 +242,17 @@ function createWindow({ isPrivate = false, url, bounds, adopt, from, restore, sp
     if (spare) { pushState(w, 0); w.onLoaded?.(); return }
     if (adopt) return adoptTab(w, adopt, from, onReady)
     if (restore) { restoreTabs(w, restore); w.restore = null } else createTab(w, url || homeUrl())
-    if (restore?.maximized) win.maximize()
+    if (place?.maximized) win.maximize()
     // pages are shown once the toolbar has reported its final height (see 'chrome-height'),
     // so the first page doesn't visibly shrink and shift a moment after opening
     setTimeout(() => settle(w), 700)
     if (process.env.ARGON_TEST) win.showInactive() // tests never steal focus
     else win.show()
+    if (place?.fullscreen) goFullscreen(win)
     onReady?.(w)
   })
-  win.on('resize', () => { layout(w); hidePopover(w); saveSession() })
-  win.on('move', () => saveSession())
+  win.on('resize', () => { layout(w); hidePopover(w); saveSession(); savePlace(w) })
+  win.on('move', () => { saveSession(); savePlace(w) })
   // three-finger swipe (when macOS is set to "swipe with three fingers")
   win.on('swipe', (e, dir) => {
     const nh = w.active?.wc.navigationHistory
@@ -253,7 +260,7 @@ function createWindow({ isPrivate = false, url, bounds, adopt, from, restore, sp
     if (dir === 'left' && nh?.canGoForward()) nh.goForward()
   })
   // re-fit the page once the fullscreen animation has finished
-  win.on('enter-full-screen', () => { layout(w); pushState(w); setTimeout(() => layout(w), 300) })
+  win.on('enter-full-screen', () => { layout(w); pushState(w); savePlace(w); setTimeout(() => layout(w), 300) })
   win.on('leave-full-screen', () => {
     // the window left fullscreen some other way (F11, Windows key shortcuts…) while a video was
     // fullscreen: take the video out too, or the toolbar would stay hidden
@@ -262,13 +269,14 @@ function createWindow({ isPrivate = false, url, bounds, adopt, from, restore, sp
       w.fullscreenTab = null; w.htmlFs = false
       if (!ft.wc.isDestroyed()) ft.wc.executeJavaScript('document.fullscreenElement && document.exitFullscreen()').catch(() => {})
     }
-    layout(w); pushState(w); setTimeout(() => layout(w), 300)
+    layout(w); pushState(w); savePlace(w); setTimeout(() => layout(w), 300)
   })
   win.on('focus', () => { w.focusAt = Date.now(); if (w.active) w.active.wc.focus?.() })
   win.on('close', () => {
     if (isPrivate) return
     const last = !realWindows().some((x) => x !== w && !x.isPrivate)
     if (!last) return
+    writePlace(w)
     // closing the last window keeps its tabs for next time; closing the last tab leaves nothing to keep
     if (w.tabs.length || w.restore) writeSession()
     else if (!sessionHeld()) { tabSession.last = ''; tabSession.reset() }
@@ -608,6 +616,53 @@ function extMoveTab(t, from, to, oldPosition) {
 let tabDrag = null
 let testCursor = null // automated tests never touch the real mouse
 const cursorPos = () => testCursor || screen.getCursorScreenPoint()
+// ── where the window was ───────────────────────────────────────
+// Kept apart from the tabs, so a window opens where the last one was also when Argon starts with
+// the home page. Private windows are never recorded.
+function placeOf(w) {
+  const { win } = w
+  // a window that is only fullscreen because of a video isn't a fullscreen window
+  const fullscreen = win.isFullScreen() && !w.htmlFs
+  if (!win.isFullScreen() && !win.isMinimized()) { // else: as it was before
+    w.maximized = win.isMaximized()
+    if (!w.maximized) w.normal = win.getBounds()
+  }
+  let bounds = w.normal || normalBounds(w)
+  if (win.isFullScreen() || win.isMaximized()) {
+    // it may have moved to another monitor since it was last small: come back on the one it fills
+    const here = screen.getDisplayMatching(win.getBounds())
+    if (bounds.width < 420 || bounds.height < 300) bounds = centered(1320, 860, here.workArea)
+    else if (screen.getDisplayMatching(bounds).id !== here.id) bounds = centered(bounds.width, bounds.height, here.workArea)
+  }
+  return { bounds, maximized: !!w.maximized, fullscreen }
+}
+function centered(w, h, a) {
+  const width = Math.max(420, Math.min(w, a.width)), height = Math.max(300, Math.min(h, a.height))
+  return { x: a.x + Math.round((a.width - width) / 2), y: a.y + Math.round((a.height - height) / 2), width, height }
+}
+function savePlace(w) {
+  if (w.isPrivate || w.spare) return
+  clearTimeout(w.placeTimer)
+  w.placeTimer = setTimeout(() => writePlace(w), 500) // once the window has come to rest
+}
+function writePlace(w = byFocus().find((x) => !x.isPrivate)) {
+  if (!w || w.win.isDestroyed() || !w.win.isVisible() || sessionHeld()) return
+  const place = placeOf(w)
+  if (JSON.stringify(place) === JSON.stringify(windowPlace.data)) return
+  windowPlace.data = place
+  try { windowPlace.flush() } catch (e) { console.error('saving the window position:', e.message) }
+}
+// one at a time: macOS ignores a second window that asks while the first is still moving
+let fullscreenTurn = Promise.resolve()
+function goFullscreen(win) {
+  fullscreenTurn = fullscreenTurn.then(() => new Promise((done) => {
+    if (win.isDestroyed() || win.isFullScreen()) return done()
+    win.once('enter-full-screen', done)
+    setTimeout(done, 3000)
+    win.setFullScreen(true)
+  }))
+}
+
 const normalBounds = (w) => (w.win.isMaximized() || w.win.isFullScreen() || w.win.isMinimized() ? w.win.getNormalBounds() : w.win.getBounds())
 
 function tabDragStart(w, t, g) {
@@ -748,7 +803,7 @@ function savedWindow(w) {
   }
   if (!list.length) return null
   return {
-    tabs: list, active: at.get(w.active) ?? 0, bounds: normalBounds(w), maximized: w.win.isMaximized(),
+    tabs: list, active: at.get(w.active) ?? 0, ...placeOf(w),
     splits: (w.splits || []).filter((s) => at.has(s.a) && at.has(s.b)).map((s) => ({ a: at.get(s.a), b: at.get(s.b), ratio: s.ratio, vertical: !!s.vertical })),
   }
 }
@@ -784,7 +839,7 @@ function visibleBounds(b) {
   const a = screen.getDisplayMatching(b).workArea
   const width = Math.max(420, Math.min(b.width, a.width)), height = Math.max(300, Math.min(b.height, a.height))
   const seen = b.x < a.x + a.width - 80 && b.x + width > a.x + 80 && b.y >= a.y - 10 && b.y < a.y + a.height - 60
-  return seen ? { x: b.x, y: b.y, width, height } : { x: a.x + Math.round((a.width - width) / 2), y: a.y + Math.round((a.height - height) / 2), width, height }
+  return seen ? { x: b.x, y: b.y, width, height } : centered(width, height, a)
 }
 /** reopen last time's windows; false if there's nothing to bring back */
 function restoreSession(urls = []) {
@@ -2856,7 +2911,7 @@ app.whenReady().then(async () => {
     app.dock?.hide()
     require('./devtest')({
       windows, tabs, settings, bookmarks, history, shield, store, importer, downloads,
-      setCursor: (p) => { testCursor = p }, tabDrag: () => tabDrag, moveTab, writeSession, tabSession, extensions,
+      setCursor: (p) => { testCursor = p }, tabDrag: () => tabDrag, moveTab, writeSession, tabSession, windowPlace, placeOf, extensions,
       createWindow, createTab, selectTab, closeTab, openUrl, loadIn, snapshot, suggest, runImport, listExtensions,
       session: () => browserSession, scan: () => (lastScan = importer.scan()), favicons, pushAll, ensureBookmarkIcons, extIcon,
     })
@@ -2905,7 +2960,7 @@ app.on('window-all-closed', () => { if (!isMac) app.quit() })
 
 let cleared = false
 app.on('before-quit', async (e) => {
-  if (!sessionHeld()) { writeSession(); quitAt = Date.now() }
+  if (!sessionHeld()) { writePlace(); writeSession(); quitAt = Date.now() }
   for (const s of [settings, bookmarks, history]) try { s.flush() } catch {}
   if (settings.data.clearOnExit && !cleared) {
     e.preventDefault()

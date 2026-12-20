@@ -172,10 +172,11 @@ function updateHistoryTitle(url, title) {
 
 // ── open windows and tabs, for the next start (see tabsession.js) ──
 const tabSession = new JsonStore('session', { windows: [] })
+const windowPlace = new JsonStore('window', {}) // where the last used window was, see placeOf in main.js
 const homeStore = new JsonStore('home', { active: 'main', list: [] }) // home page profiles, see homepages.js
 
 module.exports = {
-  tabSession, homeStore,
+  tabSession, windowPlace, homeStore,
   JsonStore, settings, bookmarks, history,
   isBookmarked, addBookmark, removeBookmark, removeBookmarkByUrl, updateBookmark, addFolder,
   findBookmark, reId, countUrls, newId,

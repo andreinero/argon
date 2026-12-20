@@ -33,9 +33,19 @@ function cleanEntries(entries, index, S) {
   return { entries: out.slice(from, at + 1 + MAX_FORWARD), index: at - from }
 }
 
+const num = (v) => typeof v === 'number' && Number.isFinite(v)
+/** where a window was: its normal size and position, and whether it filled the screen */
+function readPlace(p) {
+  const b = p?.bounds
+  return {
+    bounds: b && [b.x, b.y, b.width, b.height].every(num) ? { x: b.x, y: b.y, width: b.width, height: b.height } : null,
+    maximized: !!p?.maximized,
+    fullscreen: !!p?.fullscreen,
+  }
+}
+
 /** check a saved file before using it – it may be old, half-written or edited by hand */
 function readSession(data, S) {
-  const num = (v) => typeof v === 'number' && Number.isFinite(v)
   return (Array.isArray(data?.windows) ? data.windows : []).slice(0, 20).map((w) => {
     const tabs = [], map = new Map()
     ;(Array.isArray(w?.tabs) ? w.tabs : []).slice(0, 500).forEach((t, i) => {
@@ -44,12 +54,10 @@ function readSession(data, S) {
       map.set(i, tabs.length)
       tabs.push({ entries, index, muted: !!t.muted })
     })
-    const b = w?.bounds
     return {
       tabs,
       active: map.get(w?.active) ?? 0,
-      bounds: b && [b.x, b.y, b.width, b.height].every(num) ? { x: b.x, y: b.y, width: b.width, height: b.height } : null,
-      maximized: !!w?.maximized,
+      ...readPlace(w),
       splits: (Array.isArray(w?.splits) ? w.splits : [])
         .filter((s) => map.has(s?.a) && map.has(s?.b) && s.a !== s.b)
         .map((s) => ({ a: map.get(s.a), b: map.get(s.b), ratio: num(s.ratio) ? Math.max(0.15, Math.min(0.85, s.ratio)) : 0.5, vertical: !!s.vertical })),
@@ -57,4 +65,4 @@ function readSession(data, S) {
   }).filter((w) => w.tabs.length)
 }
 
-module.exports = { cleanUrl, cleanEntries, readSession }
+module.exports = { cleanUrl, cleanEntries, readPlace, readSession }
