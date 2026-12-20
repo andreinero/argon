@@ -1,4 +1,8 @@
-# Builds the Windows installer on GitHub's own machines and has it signed by SignPath.
+# Builds Argon on GitHub's own machines and attaches it to the release:
+#   Argon-Windows-Setup.exe  the Windows installer, signed by SignPath once that's set up
+#   Argon-Mac.zip            the Mac app (Apple Silicon), signed for running only, not by Apple
+# The names stay the same in every release, so
+# https://github.com/andreinero/argon/releases/latest/download/<name> always gets the newest one.
 #
 # Runs when a version tag is pushed (e.g. v0.1.0), or by hand from the Actions tab.
 # Signing only happens once the SignPath repository variables below are set; until
@@ -13,7 +17,7 @@
 #
 # Every signing request has to be approved by hand in SignPath before the job continues.
 
-name: Windows release
+name: Release
 
 on:
   push:
@@ -77,7 +81,7 @@ jobs:
           New-Item -ItemType Directory -Force release | Out-Null
           $v = (Get-Content package.json -Raw | ConvertFrom-Json).version
           $src = if (Test-Path signed/Argon-Setup.exe) { 'signed/Argon-Setup.exe' } else { 'unsigned/Argon-Setup.exe' }
-          Copy-Item $src "release/Argon-Setup-$v.exe"
+          Copy-Item $src "release/Argon-Windows-Setup.exe"
           Write-Host "Publishing $src"
 
       - name: Attach to the GitHub release
@@ -85,3 +89,44 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: release/*.exe
+
+  mac:
+    runs-on: macos-latest   # Apple Silicon
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Build the app
+        run: npx electron-builder --mac --dir --arm64 --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+
+      # There's no Apple developer account: the app is signed "ad hoc", which is enough for it to
+      # run. macOS asks once before opening it (System Settings › Privacy & Security › Open Anyway).
+      - name: Sign and zip
+        run: |
+          codesign --force --deep -s - dist/mac-arm64/Argon.app
+          codesign --verify --deep dist/mac-arm64/Argon.app
+          mkdir -p release
+          ditto -c -k --keepParent dist/mac-arm64/Argon.app release/Argon-Mac.zip
+
+      - name: Upload the build
+        uses: actions/upload-artifact@v4
+        with:
+          name: argon-mac
+          path: release/Argon-Mac.zip
+          if-no-files-found: error
+
+      - name: Attach to the GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release/Argon-Mac.zip
