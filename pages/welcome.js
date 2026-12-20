@@ -1,4 +1,4 @@
-// Argon's first-run tour: six animated slides; the "look" and "import" slides change things for real.
+// Argon's first-run tour: seven animated slides; the "look", "import" and "default" slides change things for real.
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches
 const slides = [...document.querySelectorAll('.slide')]
 let at = 0, S = {}, platform = 'darwin'
@@ -112,6 +112,7 @@ const SCENES = {
     }, calm ? 0 : 1500)
   },
   import() { if (!scanned) scan() },
+  default() { checkDefault() },
   done() { if (!calm) setTimeout(burst, 350) },
 }
 function scramble(el, final, delay) {
@@ -180,7 +181,40 @@ async function scan() {
   }), ...blockedRows)
 }
 
-// ── slide 6: shortcuts for this computer ────────────────────
+// ── slide 6: default browser ───────────────────────────────
+// macOS asks with its own dialog, Windows sends you to Settings: keep checking until it's done
+let defPoll = null, defNote = ''
+async function checkDefault() {
+  let st = 'unsupported'
+  try { st = await call('defaultBrowser.status') } catch {}
+  const yes = st === 'yes'
+  $('#def-btns').hidden = yes || st === 'unsupported'
+  const msg = yes ? '✓ Argon is your default browser.' : st === 'unsupported' ? 'You can make Argon your default browser in your computer’s settings.' : defNote
+  $('#def-status').textContent = msg
+  $('#def-status').hidden = !msg
+  $('#def-status').classList.toggle('ok', yes)
+  $('#handoff').classList.toggle('ok', yes)
+  return st
+}
+$('#def-no').onclick = () => go(at + 1)
+$('#def-yes').onclick = async () => {
+  $('#def-yes').disabled = true
+  let how = 'failed'
+  try { how = await call('defaultBrowser.make') } catch {}
+  $('#def-yes').disabled = false
+  defNote = how === 'asked' ? 'Your Mac is asking you to confirm: choose “Use Argon”.'
+    : how === 'settings' ? 'Windows Settings opened on Argon’s page. Click “Set default”, then come back here.'
+    : 'That didn’t work. You can still pick Argon in your computer’s settings.'
+  await checkDefault()
+  clearInterval(defPoll)
+  let n = 0
+  defPoll = setInterval(async () => {
+    if (slides[at].dataset.name !== 'default' || ++n > 120) return clearInterval(defPoll)
+    if (await checkDefault() === 'yes') clearInterval(defPoll)
+  }, 1000)
+}
+
+// ── slide 7: shortcuts for this computer ────────────────────
 function drawKeys() {
   const m = platform === 'darwin' ? '⌘' : 'Ctrl+'
   const keys = [[`${m}T`, 'New tab'], [`${m}L`, 'Address bar'], [`${m}D`, 'Bookmark page'], [platform === 'darwin' ? '⌘⌥S' : 'Ctrl+Alt+S', 'Split view'], [platform === 'darwin' ? '⌘⇧N' : 'Ctrl+Shift+N', 'Private window'], [platform === 'darwin' ? '⌘,' : 'Ctrl+,', 'Settings']]
@@ -193,5 +227,6 @@ ready.then(async ({ settings, info }) => {
   engines = info.search || []
   try { themes = await call('themes') } catch { themes = [{ id: 'brutal', name: 'Brutal' }, { id: 'paper', name: 'Paper' }] }
   drawChoices(); drawKeys()
+  $('#def-text').textContent += platform === 'win32' ? ' You can change it back any time in Settings › Apps › Default apps.' : ' You can change it back any time in System Settings › Desktop & Dock.'
   go(0)
 })

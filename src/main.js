@@ -35,6 +35,12 @@ protocol.registerSchemesAsPrivileged([
 const store = require('./store')
 const { settings, bookmarks, history, tabSession, windowPlace, homeStore } = store
 const { cleanEntries, readPlace, readSession } = require('./tabsession')
+const defaultBrowser = require('./defaultbrowser')
+if (process.env.ARGON_TEST) { // tests never change the real default browser: a stand-in records what would happen
+  const f = defaultBrowser.sys
+  Object.assign(f, { calls: [], state: {}, isPackaged: () => true, macIs: (s) => !!f.state[s], winChoice: async (s) => f.state['win-' + s],
+    macSet: (s) => { f.calls.push('macSet ' + s); return true }, reg: async (a) => { f.calls.push('reg ' + a.join(' ')); return '' }, open: async (u) => { f.calls.push('open ' + u) } })
+}
 // Third-party cookies: blocked natively by Chromium (zero per-request cost,
 // also covers cookies set from JavaScript). Changing it needs a restart.
 if (settings.data.blockThirdPartyCookies) app.commandLine.appendSwitch('test-third-party-cookie-phaseout')
@@ -2840,6 +2846,8 @@ function setupPageIpc() {
     },
     navigate: (text) => { const w = focusedW(); w?.active && loadIn(w.active, resolveInput(text)) },
     // the home page's search box uses the same suggestions as the address bar
+    'defaultBrowser.status': () => defaultBrowser.status(),
+    'defaultBrowser.make': () => defaultBrowser.makeDefault(settings),
     'onboarding.done': () => { settings.data.onboarded = true; settings.save(); return true },
     'suggest.local': (text) => suggest(String(text || '')),
     'weather.get': (place, units) => weatherFor(place, units),
@@ -2869,6 +2877,8 @@ process.on('uncaughtException', (err) => console.error('[argon] uncaught:', err)
 process.on('unhandledRejection', (err) => console.error('[argon] unhandled rejection:', err))
 
 const pendingUrls = []
+// Windows starts Argon with the link as an argument when it's the default browser (macOS uses 'open-url')
+if (!isMac) pendingUrls.push(...process.argv.slice(1).filter((a) => /^https?:\/\//i.test(a)))
 app.on('open-url', (e, url) => { e.preventDefault(); app.isReady() && browserSession ? openUrl(null, url) : pendingUrls.push(url) })
 app.on('second-instance', (e, argv) => {
   const url = argv.find((a) => /^https?:\/\//.test(a))
@@ -2893,6 +2903,7 @@ app.whenReady().then(async () => {
   appMenu()
   nativeTheme.themeSource = settings.data.colorScheme || 'system'
   if (!process.env.ARGON_TEST) applyAppIcon({ startup: true })
+  if (!process.env.ARGON_TEST) defaultBrowser.refresh(settings)
   nativeTheme.on('updated', () => { broadcastTheme(); reapplyAllPages() })
 
   const engineReady = settings.data.adblock ? shield.loadEngine().catch((e) => console.error('adblock lists:', e.message)) : Promise.resolve()
@@ -2914,7 +2925,7 @@ app.whenReady().then(async () => {
     app.dock?.hide()
     require('./devtest')({
       windows, tabs, settings, bookmarks, history, shield, store, importer, downloads,
-      setCursor: (p) => { testCursor = p }, tabDrag: () => tabDrag, moveTab, writeSession, tabSession, windowPlace, placeOf, extensions,
+      setCursor: (p) => { testCursor = p }, tabDrag: () => tabDrag, moveTab, writeSession, tabSession, windowPlace, placeOf, defaultBrowser, extensions,
       createWindow, createTab, selectTab, closeTab, openUrl, loadIn, snapshot, suggest, runImport, listExtensions,
       session: () => browserSession, scan: () => (lastScan = importer.scan()), favicons, pushAll, ensureBookmarkIcons, extIcon,
     })
