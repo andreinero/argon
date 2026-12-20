@@ -6,10 +6,18 @@ Argon is a free, open source web browser for macOS and Windows, focused on priva
 - **Built in:** an ad and tracker blocker, fingerprint protection, phishing and malware warnings that are checked on your computer, and a customizable home page.
 - **Not included:** no account, no telemetry, no crash reports, no sync, and no Argon server.
 - **License:** MIT, free of charge.
-- **Version:** 0.2.0. Runs on macOS (Apple Silicon) and Windows 10/11 (x64). Windows support is newer and less tested.
+- **Version:** 0.2.1. Runs on macOS (Apple Silicon) and Windows 10/11 (x64). Windows support is newer and less tested.
+
+## Download
+
+- **Mac** (Apple Silicon): [Argon-Mac.zip](https://github.com/andreinero/argon/releases/latest/download/Argon-Mac.zip)
+- **Windows** 10/11 (64-bit): [Argon-Windows-Setup.exe](https://github.com/andreinero/argon/releases/latest/download/Argon-Windows-Setup.exe)
+
+Both are built by GitHub Actions straight from this repository. Neither is signed by Apple or Microsoft yet, so the first start needs one extra click, see [Install](#install). Older versions are on the [Releases page](https://github.com/andreinero/argon/releases).
 
 ## Contents
 
+- [Download](#download)
 - [What's in it](#whats-in-it)
 - [What Argon connects to](#what-argon-connects-to)
 - [Install](#install)
@@ -134,9 +142,11 @@ None of these requests contain anything about you, and none send cookies. Every 
 
 ## Install
 
-**Windows:** get the installer from the [Releases page](https://github.com/andreinero/argon/releases). It's built by GitHub Actions straight from this repository. Until it's code signed, Windows SmartScreen may warn about an unknown publisher. Click "More info", then "Run anyway".
+**Mac:** [download Argon-Mac.zip](https://github.com/andreinero/argon/releases/latest/download/Argon-Mac.zip), open it, and drag Argon into Applications. The first time you open it, macOS says it can't check Argon for malicious software, because Argon isn't signed with an Apple developer account. Click Done, then go to System Settings › Privacy & Security, scroll down and click "Open Anyway". You only do this once.
 
-**Mac:** there's no download yet, so you build it yourself (see below, it takes a few minutes). The app is signed only for your own Mac. If you copy it to someone else's, they'll have to right-click it and choose Open the first time.
+**Windows:** [download Argon-Windows-Setup.exe](https://github.com/andreinero/argon/releases/latest/download/Argon-Windows-Setup.exe) and run it. Until it's code signed, Windows SmartScreen may warn about an unknown publisher. Click "More info", then "Run anyway".
+
+To update, download the new version and install it over the old one. Your bookmarks, history and settings stay, because they're kept in your user folder, not inside the app. You can also build Argon yourself (see below, it takes a few minutes).
 
 ## Updates
 
@@ -148,7 +158,7 @@ Chromium gets security fixes every week or two. Argon gets them by moving to a n
 
 If any step fails, nothing changes. If it passes, you get "Restart to update". Then `scripts/swap.sh` swaps the new app in and keeps the previous one in `backups/`, in case you want to go back.
 
-**On Windows,** Argon tells you a new engine is out, and you install the newer release. Automatic Windows updates aren't built yet.
+**On Windows, or on a Mac where you downloaded Argon,** it tells you a new engine is out, and you install the newer release. Automatic Windows updates aren't built yet.
 
 ## Build it yourself
 

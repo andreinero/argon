@@ -1,6 +1,6 @@
 {
   "name": "argon",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Argon — a private, minimal Chromium browser with a built-in ad blocker. Zero data collection.",
   "main": "src/main.js",
   "scripts": {
