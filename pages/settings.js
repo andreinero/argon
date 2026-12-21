@@ -152,6 +152,27 @@ ready.then(async ({ settings, info }) => {
   drawFp()
   $('#perms').onclick = async () => { await call('siteperms.clear'); toast('Permissions reset') }
 
+  // ── languages (page translation)
+  $('#opt-languages').append(toggle('translateOffer', 'Offer to translate', 'Shows the translate button in the address bar on pages in a language you don’t read. You can always translate from the right-click menu.'))
+  const drawLang = async () => {
+    const L = await call('translate.info')
+    const name = (c) => (L.langs.find(([k]) => k === c) || [c, c])[1]
+    const sel = $('#tr-to')
+    sel.replaceChildren(h('option', { value: '', text: `Automatic (${name(L.auto)})` }), ...L.langs.map(([k, n]) => h('option', { value: k, text: n })))
+    sel.value = S.translateTo || ''
+    $('#tr-auto').textContent = `Automatic follows your computer’s language. ${L.read.length ? `Pages in ${L.read.map(name).join(', ')} aren’t offered – you read ${L.read.length > 1 ? 'those' : 'it'}.` : ''}`
+    const chips = (box, empty, items) => { $(box).replaceChildren(...items); $(empty).hidden = items.length > 0 }
+    const rm = (list, v) => async () => { await call('translate.remove', list, v); S = await call('settings.get'); drawLang() }
+    chips('#tr-always', '#tr-always-empty', L.always.map((c) => h('button', { onclick: rm('always', c) }, `${name(c)} ✕`)))
+    chips('#tr-never', '#tr-never-empty', [...L.never.map((c) => h('button', { onclick: rm('never', c) }, `${name(c)} ✕`)), ...L.sites.map((s) => h('button', { onclick: rm('sites', s) }, `${s} ✕`))])
+    const bytes = L.files.reduce((n, f) => n + f.bytes, 0)
+    $('#tr-files').textContent = L.files.length ? `${L.files.map((f) => f.name).join(', ')} · ${Math.round(bytes / 1048576)} MB. Deleted ones download again when you need them.` : 'None yet.'
+    $('#tr-clear').disabled = !L.files.length
+  }
+  $('#tr-to').onchange = async () => { await set('translateTo', $('#tr-to').value); drawLang() }
+  $('#tr-clear').onclick = async () => { await call('translate.clear'); toast('Language files deleted'); drawLang() }
+  drawLang()
+
   // ── import
   $('#scan').onclick = scan
   $('#html').onclick = async () => {

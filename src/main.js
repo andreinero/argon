@@ -36,6 +36,7 @@ const store = require('./store')
 const { settings, bookmarks, history, tabSession, windowPlace, homeStore } = store
 const { cleanEntries, readPlace, readSession } = require('./tabsession')
 const defaultBrowser = require('./defaultbrowser')
+const translation = require('./translate')
 if (process.env.ARGON_TEST) { // tests never change the real default browser: a stand-in records what would happen
   const f = defaultBrowser.sys
   Object.assign(f, { calls: [], state: {}, isPackaged: () => true, macIs: (s) => !!f.state[s], winChoice: async (s) => f.state['win-' + s],
@@ -944,6 +945,7 @@ function wireTab(t) {
   wc.on('did-stop-loading', () => { t.loading = false; push() })
   wc.on('did-navigate', (e, url) => {
     t.hasVideo = false
+    trNavigated(t)
     if (/^https?:/.test(url)) shield.resetTab(wc.id) // a new page starts counting from zero
     if (hostOf(url) !== hostOf(t.url)) t.favicon = null // keep icon on reloads
     t.url = url
@@ -952,6 +954,8 @@ function wireTab(t) {
   })
   wc.on('did-navigate-in-page', (e, url, isMain) => {
     if (!isMain) return
+    // app-like sites change pages without loading: look at the language again
+    if (trOf(t).state === 'off') { clearTimeout(t.trDetectT); t.trDetectT = setTimeout(() => !wc.isDestroyed() && wc.send('argon-translate', 'detect'), 1200) }
     t.url = url
     if (!t.w.isPrivate) store.addHistory(url, wc.getTitle())
     push()
@@ -1147,6 +1151,7 @@ function snapshot(w) {
     vtabWidth: settings.data.vtabWidth,
     vtabCollapsed: settings.data.vtabCollapsed,
     boost: { available: /^https?:/.test(aUrl), on: !!settings.data.boosts[host]?.on },
+    translate: a ? trButton(a) : null,
     zoom: a && !a.wc.isDestroyed() ? Math.round(Math.pow(1.2, a.wc.getZoomLevel()) * 100) : 100,
     bookmarked: aUrl ? store.isBookmarked(aUrl) : false,
     shield: {
@@ -1630,6 +1635,14 @@ function contextMenu(t, p) {
       { label: 'Copy page address', click: () => clipboard.writeText(realUrl(t)) },
       sep,
     )
+    const tr = /^https?:/.test(realUrl(t)) ? trOf(t) : null
+    if (tr && tr.state !== 'off' && tr.state !== 'error') items.push({ label: 'Show original', click: () => showOriginal(t) }, sep)
+    else if (tr) {
+      const to = targetLang()
+      items.push(translation.canTranslate(tr.lang, to)
+        ? { label: `Translate to ${translation.LANGS[to]}`, click: () => translatePage(t, tr.lang, to) }
+        : { label: 'Translate page…', click: () => openTranslatePanel(t) }, sep)
+    }
   }
   if (!w.isPrivate) {
     const ext = extensions.getContextMenuItems(wc, p)
@@ -2090,12 +2103,13 @@ function ensurePopover(w) {
 }
 function popoverPayload(w, fresh) {
   if (w.popoverKind === 'boost') return { kind: 'boost', fresh, ...boostPanelData(w) }
+  if (w.popoverKind === 'translate') return { kind: 'translate', fresh, ...translatePanelData(w) }
   return { kind: 'extensions', fresh, items: extItems(), focusId: w.popoverFocus }
 }
 function showPopover(w, kind, anchor, focusId) {
   if (!anchor) return
   ensurePopover(w)
-  const width = kind === 'boost' ? 360 : 340
+  const width = kind === 'boost' ? 360 : kind === 'translate' ? 330 : 340
   const [W] = w.win.getContentSize()
   w.popoverKind = kind
   w.popoverRect = {
@@ -2157,7 +2171,196 @@ function popoverCommand(w, sub, id, arg) {
     case 'boost-zap': boostZap(w); break
     case 'boost-unzap': boostUnzap(w, id); break
     case 'boost-reset': boostReset(w); break
+    // translation
+    default: if (sub.startsWith('tr-')) translateCommand(w, sub, id)
   }
+}
+
+// ─────────────────────────────────────────────────────────────
+//  Page translation – on this computer (src/translate.js), the page side is
+//  in preload-tab.js. Only language files come from the internet (Mozilla).
+// ─────────────────────────────────────────────────────────────
+let translator = null
+function getTranslator() {
+  if (translator) return translator
+  const pkg = path.join(path.dirname(require.resolve('@browsermt/bergamot-translator/package.json')), 'worker')
+  translator = new translation.Translator({
+    dir: path.join(app.getPath('userData'), 'Translation'),
+    // Node's own fetch: plain requests without cookies (Mozilla's file server turns Chromium's requests away with 406)
+    fetch: (url) => fetch(url),
+    engineFiles: () => ({
+      workerSrc: fs.readFileSync(path.join(pkg, 'translator-worker.js'), 'utf8'),
+      glue: fs.readFileSync(path.join(pkg, 'bergamot-translator-worker.js'), 'utf8'),
+      wasm: fs.readFileSync(path.join(pkg, 'bergamot-translator-worker.wasm')),
+    }),
+  })
+  return translator
+}
+// languages you read (from the system's language list) – pages in these aren't offered
+const systemLangs = () => [...new Set((app.getPreferredSystemLanguages?.() || []).concat(app.getLocale()).map(translation.normLang).filter(Boolean))]
+const targetLang = () => (translation.isLang(settings.data.translateTo) ? settings.data.translateTo : systemLangs()[0] || 'en')
+const trOf = (t) => t.tr || (t.tr = { lang: null, sure: false, pick: null, manual: false, state: 'off', gen: 0, from: null, to: null, got: 0, size: 0, done: 0, total: 0, error: '', keep: null })
+const bareHost = (url) => hostOf(url).replace(/^www\./, '')
+const neverSite = (url) => { const h = bareHost(url); return !!h && settings.data.translateNeverSites.some((x) => h === x || h.endsWith('.' + x)) }
+const pageUrl = (t) => displayUrl(t.wc.isDestroyed() ? t.url : t.wc.getURL() || t.url)
+function trButton(t) {
+  const tr = trOf(t), url = pageUrl(t)
+  if (!/^https?:/.test(url)) return null
+  let show = tr.state !== 'off' || tr.manual
+  if (!show && settings.data.translateOffer && tr.lang && !neverSite(url) && !settings.data.translateNever.includes(tr.lang)) {
+    const to = targetLang()
+    show = translation.canTranslate(tr.lang, to) && !systemLangs().includes(tr.lang)
+  }
+  if (!show) return null
+  return { on: tr.state === 'on' || tr.state === 'busy', busy: tr.state === 'loading' || tr.state === 'busy', error: tr.state === 'error',
+    title: tr.state === 'off' || tr.state === 'error' ? (tr.lang ? `Translate this ${translation.LANGS[tr.lang]} page` : 'Translate this page') : `Translated from ${translation.LANGS[tr.from]} – click for the original` }
+}
+function trPush(t, slow) {
+  if (slow) { const now = Date.now(); if (now - (t.trPushedAt || 0) < 250) { clearTimeout(t.trPushT); t.trPushT = setTimeout(() => trPush(t), 260); return } t.trPushedAt = now }
+  pushState(t.w)
+  if (t.w.popoverOpen && t.w.popoverKind === 'translate' && t.w.active === t) refreshPopover(t.w)
+}
+function trNavigated(t) {
+  const tr = trOf(t)
+  tr.gen++
+  Object.assign(tr, { lang: null, sure: false, pick: null, manual: false, state: 'off', error: '', done: 0, total: 0 }) // tr.keep stays: you're still reading in that language
+}
+async function translatePage(t, from, to) {
+  const tr = trOf(t)
+  if (!translation.canTranslate(from, to) || t.wc.isDestroyed()) return
+  if (tr.state === 'busy' || tr.state === 'on') t.wc.send('argon-translate', 'restore')
+  const gen = ++tr.gen
+  Object.assign(tr, { state: 'loading', from, to, got: 0, size: 0, done: 0, total: 0, error: '', keep: { from, to } })
+  trPush(t)
+  try {
+    await getTranslator().prepare(from, to, (got, size) => { if (tr.gen === gen) { tr.got = got; tr.size = size; trPush(t, true) } })
+  } catch (e) {
+    if (tr.gen !== gen) return
+    console.error('[argon] translation:', e)
+    Object.assign(tr, { state: 'error', error: e.message || String(e) })
+    return trPush(t)
+  }
+  if (tr.gen !== gen || t.wc.isDestroyed()) return
+  tr.state = 'busy'
+  trPush(t)
+  t.wc.send('argon-translate', 'start', { from, to, gen })
+}
+function showOriginal(t) {
+  const tr = trOf(t)
+  tr.gen++
+  Object.assign(tr, { state: 'off', keep: null, error: '', done: 0, total: 0 })
+  if (!t.wc.isDestroyed()) t.wc.send('argon-translate', 'restore')
+  trPush(t)
+}
+function onPageLang(t, info) {
+  const tr = trOf(t)
+  if (tr.state !== 'off') return
+  tr.lang = translation.isLang(info?.lang) ? info.lang : null
+  tr.sure = !!info?.sure
+  const url = pageUrl(t), lang = tr.lang
+  if (lang && /^https?:/.test(url) && !neverSite(url)) {
+    // after you translate once, following links in this tab keeps translating
+    if (tr.keep && tr.keep.from === lang && translation.canTranslate(lang, tr.keep.to)) return translatePage(t, lang, tr.keep.to)
+    const to = targetLang()
+    if (settings.data.translateAlways.includes(lang) && translation.canTranslate(lang, to)) return translatePage(t, lang, to)
+  }
+  trPush(t)
+}
+function openTranslatePanel(t) {
+  trOf(t).manual = true
+  pushState(t.w, 0)
+  setTimeout(() => !t.w.win.isDestroyed() && t.w.win.webContents.send('open-translate'), 60)
+}
+function translatePanelData(w) {
+  const t = w.active
+  if (!t) return { state: 'off', langs: [] }
+  const tr = trOf(t), url = pageUrl(t)
+  const active = tr.state !== 'off'
+  const from = active && tr.from ? tr.from : tr.pick || tr.lang
+  return {
+    host: bareHost(url), state: tr.state, from, to: active && tr.to ? tr.to : targetLang(), detected: tr.lang, sure: tr.sure,
+    got: tr.got, size: tr.size, done: tr.done, total: tr.total, error: tr.error,
+    langs: Object.entries(translation.LANGS).sort((a, b) => a[1].localeCompare(b[1])),
+    always: !!from && settings.data.translateAlways.includes(from), never: !!from && settings.data.translateNever.includes(from), neverSite: neverSite(url),
+  }
+}
+function translateCommand(w, sub, arg) {
+  const t = w.active
+  if (!t) return
+  const tr = trOf(t)
+  const listToggle = (key, value, on) => {
+    const list = settings.data[key].filter((x) => x !== value)
+    if (on) list.push(value)
+    settings.data[key] = list
+  }
+  switch (sub) {
+    case 'tr-go': {
+      const from = tr.pick || tr.lang, to = targetLang()
+      if (translation.canTranslate(from, to)) translatePage(t, from, to)
+      break
+    }
+    case 'tr-original': showOriginal(t); break
+    case 'tr-retry': if (tr.from && tr.to) translatePage(t, tr.from, tr.to); break
+    case 'tr-from':
+      if (!translation.isLang(arg)) break
+      tr.pick = arg
+      if (tr.state !== 'off' && tr.to) { if (arg === tr.to) showOriginal(t); else translatePage(t, arg, tr.to) }
+      break
+    case 'tr-to':
+      if (!translation.isLang(arg)) break
+      settings.data.translateTo = arg
+      settings.save()
+      if (tr.state !== 'off' && tr.from) { if (arg === tr.from) showOriginal(t); else translatePage(t, tr.from, arg) }
+      break
+    case 'tr-always': {
+      const from = tr.state !== 'off' ? tr.from : tr.pick || tr.lang
+      if (!translation.isLang(from)) break
+      listToggle('translateAlways', from, !!arg)
+      if (arg) listToggle('translateNever', from, false)
+      settings.save()
+      if (arg && tr.state === 'off' && translation.canTranslate(from, targetLang())) translatePage(t, from, targetLang())
+      break
+    }
+    case 'tr-never': {
+      const from = tr.state !== 'off' ? tr.from : tr.pick || tr.lang
+      if (!translation.isLang(from)) break
+      listToggle('translateNever', from, !!arg)
+      if (arg) listToggle('translateAlways', from, false)
+      settings.save()
+      break
+    }
+    case 'tr-site': {
+      const h = bareHost(pageUrl(t))
+      if (!h) break
+      listToggle('translateNeverSites', h, !!arg)
+      settings.save()
+      break
+    }
+    case 'tr-settings': hidePopover(w); openUrl(w, `${S}://settings/#languages`, true); return
+  }
+  trPush(t)
+}
+function setupTranslateIpc() {
+  // from the page script in a tab (preload-tab.js)
+  ipcMain.on('argon-translate-page', (e, cmd, a, b, c) => {
+    const t = tabs.get(e.sender.id)
+    if (!t || !e.senderFrame || e.senderFrame.parent) return
+    const tr = trOf(t)
+    if (cmd === 'lang') return onPageLang(t, a)
+    if (a !== tr.gen || !['busy', 'on'].includes(tr.state)) return
+    if (cmd === 'progress') { tr.done = +b || 0; tr.total = +c || 0; trPush(t, true) }
+    else if (cmd === 'done') { Object.assign(tr, { state: 'on', done: +b || 0, total: +c || 0 }); trPush(t) }
+    else if (cmd === 'error') { Object.assign(tr, { state: 'error', error: String(b || 'Translation failed.').slice(0, 300) }); trPush(t) }
+  })
+  ipcMain.handle('argon-translate-run', async (e, gen, texts) => {
+    const t = tabs.get(e.sender.id)
+    const tr = t?.tr
+    if (!tr || !e.senderFrame || e.senderFrame.parent || tr.gen !== gen || !['busy', 'on'].includes(tr.state)) throw new Error('stale')
+    if (!Array.isArray(texts) || texts.length > 100) throw new Error('bad request')
+    const out = await getTranslator().translate(tr.from, tr.to, texts.map((x) => String(x).slice(0, 50000)))
+    if (process.env.ARGON_TEST) (global.trLog ||= []).push({ texts, out }) // automated tests look at what went in and out
+    return out
+  })
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -2586,6 +2789,7 @@ function setupUiIpc() {
         break
       case 'pip': pipToggle(w.active); break
       case 'boost-menu': w.boostAnchor = a; toggleBoostPopover(w, a); break
+      case 'translate-menu': togglePopover(w, 'translate', a); break
       case 'new-tab': createTab(w, homeUrl()); break
       case 'select-tab': t && selectTab(t); break
       case 'close-tab': t && closeTab(t); break
@@ -2676,7 +2880,7 @@ function setupUiIpc() {
 //  IPC: internal pages (argon://…) – only accepted from those pages
 // ─────────────────────────────────────────────────────────────
 function setupPageIpc() {
-  const SETTABLE = new Set(Object.keys(settings.defaults).filter((k) => !['allowlist', 'migrations', 'boosts', 'hiddenExtensions', 'fpExceptions', 'updateCheckedAt'].includes(k)))
+  const SETTABLE = new Set(Object.keys(settings.defaults).filter((k) => !['allowlist', 'migrations', 'boosts', 'hiddenExtensions', 'fpExceptions', 'updateCheckedAt', 'translateAlways', 'translateNever', 'translateNeverSites'].includes(k)))
   const handlers = {
     info: () => ({
       brand, version: app.getVersion(), chrome: process.versions.chrome, electron: process.versions.electron, platform: process.platform,
@@ -2716,6 +2920,7 @@ function setupPageIpc() {
     'settings.set': async (key, value) => {
       if (!SETTABLE.has(key)) throw new Error('unknown setting')
       if (typeof value !== typeof settings.defaults[key]) throw new Error('bad value')
+      if (key === 'translateTo' && value && !translation.isLang(value)) throw new Error('bad value')
       settings.data[key] = value
       settings.flush()
       if (key === 'theme') broadcastTheme()
@@ -2730,6 +2935,22 @@ function setupPageIpc() {
       pushAll()
       return settings.data
     },
+    'translate.info': async () => {
+      const files = translator ? await translator.downloaded() : await getTranslator().downloaded()
+      return {
+        langs: Object.entries(translation.LANGS).sort((a, b) => a[1].localeCompare(b[1])),
+        target: targetLang(), auto: systemLangs()[0] || 'en', read: systemLangs(),
+        always: settings.data.translateAlways, never: settings.data.translateNever, sites: settings.data.translateNeverSites,
+        files: files.map((f) => ({ ...f, name: `${translation.LANGS[f.from] || f.from} → ${translation.LANGS[f.to] || f.to}` })),
+      }
+    },
+    'translate.remove': (list, value) => {
+      const key = { always: 'translateAlways', never: 'translateNever', sites: 'translateNeverSites' }[list]
+      if (!key) throw new Error('unknown list')
+      settings.data[key] = settings.data[key].filter((x) => x !== value)
+      settings.save(); pushAll()
+    },
+    'translate.clear': async () => { await getTranslator().clear(); return true },
     'fp.remove': (host) => { settings.data.fpExceptions = settings.data.fpExceptions.filter((h) => h !== host); settings.save(); pushAll() },
     'guard.info': () => ({ rules: guard.count(), updated: guard.updated }),
     'guard.refresh': async () => { await guard.load({ force: true }); return { rules: guard.count(), updated: guard.updated } },
@@ -2900,6 +3121,7 @@ app.whenReady().then(async () => {
   privacy.hardenSession(session.defaultSession, settings)
   setupUiIpc()
   setupPageIpc()
+  setupTranslateIpc()
   appMenu()
   nativeTheme.themeSource = settings.data.colorScheme || 'system'
   if (!process.env.ARGON_TEST) applyAppIcon({ startup: true })
@@ -2928,6 +3150,7 @@ app.whenReady().then(async () => {
       setCursor: (p) => { testCursor = p }, tabDrag: () => tabDrag, moveTab, writeSession, tabSession, windowPlace, placeOf, defaultBrowser, extensions,
       createWindow, createTab, selectTab, closeTab, openUrl, loadIn, snapshot, suggest, runImport, listExtensions,
       session: () => browserSession, scan: () => (lastScan = importer.scan()), favicons, pushAll, ensureBookmarkIcons, extIcon,
+      trOf, translatePage, showOriginal, targetLang, translatePanelData, popoverCommand, getTranslator, setTranslator: (x) => { translator = x },
     })
   }
 })
@@ -2961,6 +3184,9 @@ async function selfTest() {
     checks.toolbar = await w.win.webContents.executeJavaScript('!!document.getElementById("toolbar")')
     checks.extensions = !!browserSession.extensions
     for (let i = 0; i < 120 && (shield.ruleCount() < 1000 || guard.count() < 1000); i++) await new Promise((r) => setTimeout(r, 500))
+    // the translation engine starts (no language files needed for this)
+    checks.translationEngine = await Promise.race([getTranslator().engine.start().then(() => true, (e) => { error = 'translation: ' + e.message; return false }), new Promise((r) => setTimeout(() => r(false), 20000))])
+    getTranslator().stop()
     checks.adblock = shield.ruleCount() > 1000
     checks.phishingLists = guard.count() > 1000
   } catch (e) { error = String(e.stack || e) }
@@ -2975,6 +3201,7 @@ app.on('window-all-closed', () => { if (!isMac) app.quit() })
 let cleared = false
 app.on('before-quit', async (e) => {
   if (!sessionHeld()) { writePlace(); writeSession(); quitAt = Date.now() }
+  translator?.stop()
   for (const s of [settings, bookmarks, history]) try { s.flush() } catch {}
   if (settings.data.clearOnExit && !cleared) {
     e.preventDefault()

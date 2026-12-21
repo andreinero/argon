@@ -282,6 +282,12 @@ body.vertical:not(.mac) #toolbar { padding-right: 150px; }
 
 /* boost + picture-in-picture buttons */
 #boost.on { color: var(--accent); }
+#translate.on { color: var(--accent); }
+#translate.err { color: var(--warn); }
+#translate.busy svg { animation: tr-pulse 1.1s ease-in-out infinite; }
+#translate.pop svg { animation: pop 320ms var(--ease-spring); }
+@keyframes tr-pulse { 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { #translate.busy svg { animation: none; opacity: .6; } }
 #pip.pop svg { animation: pop 320ms var(--ease-spring); }
 
 body.vertical .lights { order: -2; }

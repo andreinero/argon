@@ -94,7 +94,7 @@ $('update-chip').onclick = () => A.send('update')
 $('menu').onclick = () => A.send('menu')
 $('downloads').onclick = () => A.send('downloads')
 // any click elsewhere in the toolbar closes the extensions panel
-addEventListener('mousedown', (e) => { if (!e.target.closest('#extensions, #boost')) A.send('pop', 'close') }, true)
+addEventListener('mousedown', (e) => { if (!e.target.closest('#extensions, #boost, #translate')) A.send('pop', 'close') }, true)
 const rectOf = (el) => { const r = el.getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: r.height } }
 $('extensions').onclick = () => A.send('ext-menu', rectOf($('extensions')))
 $('pip').onclick = () => { replay($('pip'), 'pop'); A.send('pip') }
@@ -133,6 +133,9 @@ $('split-divider').onpointerdown = (e) => {
 }
 $('split-divider').ondblclick = () => A.send('split-ratio', 0.5)
 $('boost').onclick = () => A.send('boost-menu', rectOf($('boost')))
+$('translate').innerHTML = I.translate
+$('translate').onclick = () => A.send('translate-menu', rectOf($('translate')))
+A.on('open-translate', () => { $('translate').hidden = false; $('translate').click() })
 A.on('open-boost', () => { if (!$('boost').hidden) $('boost').click() })
 $('vcollapse').onclick = () => A.send('vtab-collapse')
 
@@ -682,6 +685,15 @@ A.on('state', (state) => {
   $('boost').innerHTML = state.boost.on ? I.boltOn : I.bolt
   $('boost').classList.toggle('on', state.boost.on)
   $('boost').title = state.boost.on ? 'Boost is on for this site' : 'Boost: restyle this site'
+  const tr = state.translate, trb = $('translate')
+  if (tr && trb.hidden) replay(trb, 'pop')
+  trb.hidden = !tr
+  if (tr) {
+    trb.classList.toggle('on', tr.on)
+    trb.classList.toggle('busy', tr.busy)
+    trb.classList.toggle('err', tr.error)
+    trb.title = tr.title
+  }
 
   const sh = $('shield')
   sh.className = 'chip ' + (!state.shield.enabled ? 'off' : state.shield.paused ? 'paused' : 'on')

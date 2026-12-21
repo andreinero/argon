@@ -9,7 +9,7 @@ if (isChrome && params.get('private') !== '1') {
   try { require('electron-chrome-extensions/browser-action').injectBrowserAction() } catch (e) { console.error(e) }
 }
 
-const CHANNELS = ['state', 'focus-omnibox', 'find-result', 'find-open', 'find-step', 'find-close', 'theme', 'overlay', 'overlay-pick', 'extensions-changed', 'bookmarks', 'ext-activate', 'popover', 'open-boost', 'mini', 'tab-drop']
+const CHANNELS = ['state', 'focus-omnibox', 'find-result', 'find-open', 'find-step', 'find-close', 'theme', 'overlay', 'overlay-pick', 'extensions-changed', 'bookmarks', 'ext-activate', 'popover', 'open-boost', 'open-translate', 'mini', 'tab-drop']
 
 contextBridge.exposeInMainWorld('argon', {
   send: (cmd, ...args) => ipcRenderer.send('ui', cmd, ...args),

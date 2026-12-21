@@ -15,6 +15,8 @@ const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls)
 function render(p) {
   if (p.fresh) { $('box').classList.remove('in'); void $('box').offsetWidth; $('box').classList.add('in') }
   if (p.kind === 'boost') return renderBoost(p)
+  if (p.kind === 'translate') return renderTranslate(p)
+  picking = null
   renderExtensions(p)
 }
 
@@ -148,6 +150,77 @@ function renderBoost({ host, boost: b, fonts }) {
   list.replaceChildren(master, colour, font, zap, css)
   list.scrollTop = keep
   $('foot').replaceChildren(btn('Reset site', () => A.send('pop', 'boost-reset')), btn('Done', () => A.send('pop', 'close')))
+}
+// ─── Translate panel ────────────────────────────
+let picking = null, pickFilter = '' // the language list that's open ('from' | 'to'), kept open through progress updates
+function renderTranslate(p) {
+  if (p.fresh) { picking = null; pickFilter = '' }
+  $('title').textContent = 'Translate'
+  $('count').textContent = p.host || ''
+  const list = $('list')
+  list.className = 'boost'
+  const name = (c) => (p.langs.find(([k]) => k === c) || [c, c])[1]
+  const mb = (n) => `${(n / 1048576).toFixed(n < 10485760 ? 1 : 0)} MB`
+  const bar = (f) => { const b = el('div', 'tbar'), i = el('i'); i.style.width = `${Math.max(2, Math.min(100, Math.round(f * 100)))}%`; b.append(i); return b }
+
+  const status = el('div', 'tstatus')
+  if (p.state === 'loading') {
+    status.append(el('b', '', p.size ? `Downloading ${name(p.from)} → ${name(p.to)}` : 'Getting ready…'))
+    if (p.size) status.append(el('span', '', `${mb(p.got)} of ${mb(p.size)} · only the first time`), bar(p.got / p.size))
+  } else if (p.state === 'busy') {
+    status.append(el('b', '', `Translating to ${name(p.to)}…`))
+    if (p.total) status.append(bar(p.done / p.total))
+  } else if (p.state === 'on') status.append(el('b', '', `Translated from ${name(p.from)}`))
+  else if (p.state === 'error') status.append(el('b', 'warn', 'Couldn’t translate this page'), el('span', '', p.error || ''))
+  else status.append(el('b', '', p.from ? `This page is in ${name(p.from)}` : 'Which language is this page in?'))
+
+  const chip = (which, value, placeholder) => {
+    const b = el('button', 'tchip' + (picking === which ? ' open' : ''), value ? name(value) : placeholder)
+    b.title = which === 'from' ? 'The page’s language' : 'Translate into'
+    b.onclick = () => { picking = picking === which ? null : which; pickFilter = ''; renderTranslate({ ...p, fresh: false }) }
+    return b
+  }
+  const pair = el('div', 'tpair')
+  pair.append(chip('from', p.from, 'Pick…'), el('span', 'tarrow', '→'), chip('to', p.to, 'Pick…'))
+
+  let picker = null
+  if (picking) {
+    picker = el('div', 'tpicker')
+    const q = document.createElement('input')
+    q.type = 'text'; q.placeholder = 'Find a language'; q.value = pickFilter
+    const items = el('div', 'titems')
+    const cur = picking === 'from' ? p.from : p.to
+    const draw = () => {
+      const f = pickFilter.trim().toLowerCase()
+      items.replaceChildren(...p.langs.filter(([k, n]) => !f || n.toLowerCase().includes(f) || k.toLowerCase() === f).map(([k, n]) => {
+        const b = el('button', k === cur ? 'on' : '', n)
+        b.onclick = () => { const w = picking; picking = null; A.send('pop', w === 'from' ? 'tr-from' : 'tr-to', k) }
+        return b
+      }))
+    }
+    q.oninput = () => { pickFilter = q.value; draw() }
+    q.onkeydown = (e) => { if (e.key === 'Enter') items.querySelector('button')?.click(); if (e.key === 'Escape') { e.stopPropagation(); picking = null; renderTranslate({ ...p, fresh: false }) } }
+    draw()
+    picker.append(q, items)
+    requestAnimationFrame(() => q.focus())
+  }
+
+  let go
+  if (p.state === 'off') { go = btn(`Translate to ${name(p.to)}`, () => A.send('pop', 'tr-go'), 'tgo'); go.disabled = !p.from || p.from === p.to }
+  else if (p.state === 'error') go = btn('Try again', () => A.send('pop', 'tr-retry'), 'tgo')
+  else go = btn(p.state === 'loading' ? 'Cancel' : 'Show original', () => A.send('pop', 'tr-original'), 'tgo')
+
+  const main = el('div', 'bsec')
+  main.append(status, pair)
+  if (picker) main.append(picker)
+  main.append(go)
+  const opts = section('Next time',
+    p.from ? toggleRow(`Always translate ${name(p.from)}`, p.always, (v) => A.send('pop', 'tr-always', v)) : null,
+    p.from ? toggleRow(`Never offer for ${name(p.from)}`, p.never, (v) => A.send('pop', 'tr-never', v)) : null,
+    p.host ? toggleRow(`Never offer on ${p.host}`, p.neverSite, (v) => A.send('pop', 'tr-site', v)) : null)
+  const note = el('div', 'tnote', 'Translated on this computer. The page’s text never leaves it.')
+  list.replaceChildren(main, opts, note)
+  $('foot').replaceChildren(btn('Language settings', () => A.send('pop', 'tr-settings')), btn('Done', () => A.send('pop', 'close')))
 }
 addEventListener('keydown', (e) => { if (e.key === 'Escape') A.send('pop', 'close') })
 // tell main how tall we are so the view fits exactly

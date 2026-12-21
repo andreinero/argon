@@ -73,6 +73,11 @@ const settings = new JsonStore('settings', {
   updateCheckedAt: 0,
   homeUrl: '',
   startup: 'restore', // when Argon starts: 'restore' = last time's windows and tabs | 'home' = home page
+  translateTo: '', // language pages are translated into ('' = the system's own language)
+  translateOffer: true, // show the translate button on pages in a language you don't read
+  translateAlways: [], // languages translated as soon as a page opens
+  translateNever: [], // languages never offered
+  translateNeverSites: [], // sites never offered
   migrations: [],
 })
 // one-time: switch the old DuckDuckGo default to Google (user's choice)

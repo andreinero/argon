@@ -74,6 +74,7 @@
     <div class="brand"><b id="sym"></b><span class="label">Settings</span></div>
     <a href="#appearance">Appearance</a>
     <a href="#search">Search</a>
+    <a href="#languages">Languages</a>
     <a href="#shield">Shield &amp; privacy</a>
     <a href="#import">Import</a>
     <a href="#bookmarks">Bookmarks</a>
@@ -96,6 +97,16 @@
       <div class="opt"><div class="txt"><b>Search engine</b><span>Google is the default. Startpage shows Google results without tracking you; DuckDuckGo and Brave are other private options.</span></div><select id="engine"></select></div>
       <div class="opt"><div class="txt"><b>Home page</b><span>Leave empty for the built-in new-tab page.</span></div><input type="url" id="home" placeholder="https://…" style="width:280px"></div>
       <div id="opt-search"></div>
+    </section>
+
+    <section id="languages">
+      <h2>Languages</h2>
+      <p class="lead">Argon translates pages right on this computer, with the open-source engine Firefox uses. The page’s text is never sent anywhere. The first time you translate a language, Argon downloads that language’s file from Mozilla (about 20–45&nbsp;MB).</p>
+      <div class="opt"><div class="txt"><b>Translate pages into</b><span id="tr-auto"></span></div><select id="tr-to"></select></div>
+      <div id="opt-languages"></div>
+      <div class="opt"><div class="txt"><b>Always translated</b><span id="tr-always-empty">None. Turn it on from the translate button in the address bar.</span><div id="tr-always" class="row" style="flex-wrap:wrap;margin-top:6px"></div></div></div>
+      <div class="opt"><div class="txt"><b>Never offered</b><span id="tr-never-empty">No languages or sites.</span><div id="tr-never" class="row" style="flex-wrap:wrap;margin-top:6px"></div></div></div>
+      <div class="opt"><div class="txt"><b>Downloaded languages</b><span id="tr-files">None yet.</span></div><button id="tr-clear">Delete all</button></div>
     </section>
 
     <section id="shield">

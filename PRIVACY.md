@@ -28,6 +28,7 @@ Private windows keep everything in memory only and wipe it when you close them.
 | Search suggestions (your search engine, e.g. suggestqueries.google.com) | while you type in the address bar, if **Search suggestions** is on (default) | What you've typed so far, so the engine can suggest searches. Sent **without cookies**, never from private windows, and never for things that look like web addresses. Turn it off in Settings → Search and suggestions come only from your own history and bookmarks. |
 | Weather widget (geocoding-api.open-meteo.com, api.open-meteo.com) | only if it's on your home page (you add it, or pick the Aurora or Trail map home screen), then at most every 20 minutes | The **city name you typed** (or the one guessed from your computer's time zone). Never your actual location. No account, no cookies. |
 | News widget (the news site you picked, e.g. tagesschau.de) | only if you add it, at most every 15 minutes | That someone downloaded its public RSS feed. No cookies. |
+| Translation language files (Mozilla: firefox.settings.services.mozilla.com for the list, firefox-settings-attachments.cdn.mozilla.net for the files) | **only** when *you* translate a page: the list at most every 3 days, each language's file once | Nothing about you or the page. It's a plain file download, the same one Firefox makes. The page's text is translated **on your computer** and never sent anywhere. |
 
 That's the complete list. Everything else Argon loads is a page you opened or an extension you installed.
 

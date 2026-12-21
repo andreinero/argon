@@ -112,6 +112,14 @@ When music or a video plays in a tab you're not looking at, a small player appea
 
 It works with YouTube and most music and video streaming sites, because it uses the same Media Session information your keyboard's media keys use. You can turn off the automatic pop-up, or the player completely, in Settings.
 
+### Translation
+
+When a page is in a language you don't read, a translate button shows up in the address bar. Click it and the page switches to your language. Click it again for the original. You can also right-click any page and pick "Translate to …".
+
+It all happens on your computer. Argon uses Bergamot, the translation engine inside Firefox, with Mozilla's language models, so the text of the page is never sent anywhere. The first time you translate a language, Argon downloads its model from Mozilla (20–45 MB). After that it works offline.
+
+About 57 languages work, to and from English. Between two other languages it goes through English. Once you translate a page, links you open in that tab get translated too, and you can set a language to always be translated. Settings › Languages has the rest.
+
 ### Looks and the rest
 
 - **Two designs**, Brutal (thick borders, hard shadows, monospace labels) and Paper (softer). Each comes in light and dark. Designs are plain CSS files, see [themes/README.md](themes/README.md) to make your own.
@@ -137,6 +145,7 @@ This is everything Argon contacts by itself. Everything else is a page you opene
 | Bookmark icons (each bookmarked site directly) | once per site |
 | Weather (open-meteo.com) and news (the feed you picked) | only if you add those widgets |
 | Chrome Web Store | only when you install or update an extension |
+| Translation language files (Mozilla: firefox.settings.services.mozilla.com, firefox-settings-attachments.cdn.mozilla.net) | only when you translate a page, once per language |
 
 None of these requests contain anything about you, and none send cookies. Every one of them can be turned off. [PRIVACY.md](PRIVACY.md) has the details, including exactly what each one sends.
 
@@ -235,6 +244,7 @@ src/
   updater.js      the weekly engine check and the Mac update flow
   homepages.js    home page profiles and their background pictures
   tabsession.js   which windows and tabs to reopen on the next start
+  translate.js    page translation: runs the engine, downloads Mozilla's language files
   store.js        settings, bookmarks and history on disk, with their defaults
   preload-*.js    small scripts that run inside web pages and the browser UI
 ui/               the browser itself: tab strip, toolbar, address bar, panels, mini player
@@ -252,6 +262,7 @@ website/          the project's web page
 - **No password manager.** Use Bitwarden, 1Password or Proton Pass as an extension.
 - **Fingerprint protection doesn't cover everything.** It handles the big signals (canvas, WebGL, audio, hardware), but your screen size, installed fonts and system voices are still visible. Brave changes those inside Chromium itself, which Electron can't do.
 - **Google sign-in is a workaround.** Google blocks sign-in from Electron browsers. On Google's sign-in page only, Argon presents itself as Firefox, which Google accepts. There's a second method in Settings in case that stops working. It works today, but Google could change it.
+- **Translation is rougher than Google Translate.** The models are small enough to run on a laptop, so some sentences come out clumsy. Text inside frames (like embedded posts) and text in pictures isn't translated.
 - **Argon doesn't make you anonymous.** Sites still see your IP address. Use a VPN or Tor for that.
 - **No Linux build yet**, and no Intel Mac build. Both should be possible but haven't been tested.
 
@@ -267,4 +278,4 @@ Free code signing provided by [SignPath.io](https://about.signpath.io), certific
 
 ## License
 
-MIT, see [LICENSE](LICENSE). Chromium, Electron, the Ghostery adblocker engine and the filter lists have their own open source licenses. Chromium's notices ship inside the app.
+MIT, see [LICENSE](LICENSE). Chromium, Electron, the Ghostery adblocker engine and the filter lists have their own open source licenses. The translation engine ([bergamot-translator](https://github.com/browsermt/bergamot-translator)) and Mozilla's language models are under the Mozilla Public License 2.0. Chromium's notices ship inside the app.

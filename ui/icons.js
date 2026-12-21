@@ -23,6 +23,7 @@ window.ICONS = (() => {
     note: s('<path d="M9 18V5l11-2v13"/><circle cx="6.5" cy="18" r="2.5" fill="currentColor"/><circle cx="17.5" cy="16" r="2.5" fill="currentColor"/>'),
     pip: s('<rect x="2.5" y="4.5" width="19" height="15"/><rect x="11.5" y="11.5" width="8" height="6" fill="currentColor" stroke="none"/>'),
     bolt: s('<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>', 'width="15" height="15"'),
+    translate: s('<path d="M3 5h9M7.5 3v2M10.5 5c-.8 3.6-3.1 6.6-6.5 8.6M5.6 8.6c1.2 2 2.9 3.6 4.9 4.6M12 21l4.5-10 4.5 10M13.8 17.3h5.4"/>', 'width="16" height="16" stroke-width="1.8"'),
     boltOn: s('<path fill="currentColor" d="M13 2L4 14h7l-1 8 9-12h-7z"/>', 'width="15" height="15"'),
     sideL: s('<rect x="3" y="4" width="18" height="16"/><path d="M9 4v16M15 9l-3 3 3 3"/>', 'width="15" height="15"'),
     sideR: s('<rect x="3" y="4" width="18" height="16"/><path d="M9 4v16M13 9l3 3-3 3"/>', 'width="15" height="15"'),
